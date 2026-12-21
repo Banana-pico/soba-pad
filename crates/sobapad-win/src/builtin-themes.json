@@ -1,0 +1,200 @@
+[
+ {
+  "id": "light",
+  "name": "ライト",
+  "dark": false,
+  "ui": {
+   "bg": "#f3f3f3",
+   "surface": "#ffffff",
+   "text": "#1b1b1b",
+   "muted": "#5d5d5d",
+   "border": "#e0e0e0",
+   "accent": "#0067c0"
+  },
+  "editor": {
+   "background": "#ffffff",
+   "foreground": "#1b1b1b",
+   "caret": "#1b1b1b",
+   "selection": "#add6ff",
+   "activeLine": "rgba(0,0,0,0.05)",
+   "gutterBackground": "#ffffff",
+   "gutterForeground": "#8a8a8a",
+   "matchBackground": "#ffe58f"
+  },
+  "syntax": {
+   "keyword": "#0000ff",
+   "string": "#a31515",
+   "number": "#098658",
+   "comment": "#008000",
+   "function": "#795e26",
+   "type": "#267f99",
+   "property": "#001080",
+   "variable": "#1b1b1b",
+   "operator": "#1b1b1b",
+   "tag": "#800000",
+   "attribute": "#e50000",
+   "heading": "#800000",
+   "link": "#0451a5",
+   "invalid": "#cd3131"
+  }
+ },
+ {
+  "id": "dark",
+  "name": "ダーク",
+  "dark": true,
+  "ui": {
+   "bg": "#202020",
+   "surface": "#272727",
+   "text": "#f3f3f3",
+   "muted": "#aaaaaa",
+   "border": "#3a3a3a",
+   "accent": "#60cdff"
+  },
+  "editor": {
+   "background": "#272727",
+   "foreground": "#f3f3f3",
+   "caret": "#ffffff",
+   "selection": "#264f78",
+   "activeLine": "rgba(255,255,255,0.06)",
+   "gutterBackground": "#272727",
+   "gutterForeground": "#858585",
+   "matchBackground": "#613214"
+  },
+  "syntax": {
+   "keyword": "#569cd6",
+   "string": "#ce9178",
+   "number": "#b5cea8",
+   "comment": "#6a9955",
+   "function": "#dcdcaa",
+   "type": "#4ec9b0",
+   "property": "#9cdcfe",
+   "variable": "#d4d4d4",
+   "operator": "#d4d4d4",
+   "tag": "#569cd6",
+   "attribute": "#9cdcfe",
+   "heading": "#569cd6",
+   "link": "#3794ff",
+   "invalid": "#f44747"
+  }
+ },
+ {
+  "id": "solarized-dark",
+  "name": "Solarized ダーク",
+  "dark": true,
+  "base": "dark",
+  "ui": {
+   "bg": "#00212b",
+   "surface": "#002b36",
+   "text": "#93a1a1",
+   "muted": "#657b83",
+   "border": "#0a4050",
+   "accent": "#268bd2"
+  },
+  "editor": {
+   "background": "#002b36",
+   "foreground": "#93a1a1",
+   "caret": "#93a1a1",
+   "selection": "#0a4a5a",
+   "activeLine": "rgba(255,255,255,0.05)",
+   "gutterBackground": "#002b36",
+   "gutterForeground": "#586e75",
+   "matchBackground": "#4a4a00"
+  },
+  "syntax": {
+   "keyword": "#859900",
+   "string": "#2aa198",
+   "number": "#d33682",
+   "comment": "#586e75",
+   "function": "#268bd2",
+   "type": "#b58900",
+   "property": "#268bd2",
+   "variable": "#93a1a1",
+   "operator": "#859900",
+   "tag": "#268bd2",
+   "attribute": "#93a1a1",
+   "heading": "#cb4b16",
+   "link": "#6c71c4",
+   "invalid": "#dc322f"
+  }
+ },
+ {
+  "id": "solarized-light",
+  "name": "Solarized ライト",
+  "dark": false,
+  "base": "light",
+  "ui": {
+   "bg": "#eee8d5",
+   "surface": "#fdf6e3",
+   "text": "#586e75",
+   "muted": "#93a1a1",
+   "border": "#ddd6c1",
+   "accent": "#268bd2"
+  },
+  "editor": {
+   "background": "#fdf6e3",
+   "foreground": "#586e75",
+   "caret": "#586e75",
+   "selection": "#d5ceb4",
+   "activeLine": "rgba(0,0,0,0.04)",
+   "gutterBackground": "#fdf6e3",
+   "gutterForeground": "#93a1a1",
+   "matchBackground": "#f5dd7a"
+  },
+  "syntax": {
+   "keyword": "#859900",
+   "string": "#2aa198",
+   "number": "#d33682",
+   "comment": "#93a1a1",
+   "function": "#268bd2",
+   "type": "#b58900",
+   "property": "#268bd2",
+   "variable": "#586e75",
+   "operator": "#859900",
+   "tag": "#268bd2",
+   "attribute": "#93a1a1",
+   "heading": "#cb4b16",
+   "link": "#6c71c4",
+   "invalid": "#dc322f"
+  }
+ },
+ {
+  "id": "high-contrast",
+  "name": "ハイコントラスト",
+  "dark": true,
+  "base": "dark",
+  "ui": {
+   "bg": "#000000",
+   "surface": "#000000",
+   "text": "#ffffff",
+   "muted": "#dddddd",
+   "border": "#ffffff",
+   "accent": "#ffd700"
+  },
+  "editor": {
+   "background": "#000000",
+   "foreground": "#ffffff",
+   "caret": "#ffd700",
+   "selection": "#264f78",
+   "activeLine": "rgba(255,255,255,0.15)",
+   "gutterBackground": "#000000",
+   "gutterForeground": "#dddddd",
+   "matchBackground": "#7a4a00"
+  },
+  "syntax": {
+   "keyword": "#7cc7ff",
+   "string": "#ffb86c",
+   "number": "#b5f5a0",
+   "comment": "#b8b8b8",
+   "function": "#ffe66d",
+   "type": "#5ef2e0",
+   "property": "#a6e1ff",
+   "variable": "#ffffff",
+   "operator": "#ffffff",
+   "tag": "#7cc7ff",
+   "attribute": "#a6e1ff",
+   "heading": "#ffe66d",
+   "link": "#7cc7ff",
+   "invalid": "#ff6b6b"
+  }
+ }
+]

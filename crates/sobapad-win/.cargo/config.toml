@@ -1,0 +1,3 @@
+# 制御フロー保護(CFG): メモリ破壊が起きたときの間接呼び出しの乗っ取りを難しくする
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "control-flow-guard"]

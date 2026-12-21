@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- 16〜24px 用。つぶれないよう行を 2 本に減らし、16px のピクセルに揃えてある -->
+  <defs>
+    <linearGradient id="bg" x2="0" y2="1"><stop stop-color="#12a5a0"/><stop offset="1" stop-color="#28409c"/></linearGradient>
+    <mask id="gap"><path fill="#fff" d="M0 0H16V16H0z"/><rect x="2" y="3" width="10" height="12" rx="1.5"/></mask>
+  </defs>
+  <rect width="16" height="16" rx="3.5" fill="url(#bg)"/>
+  <rect x="6" y="1" width="8" height="10" rx="1" fill="#9be3e0" mask="url(#gap)"/>
+  <rect x="3" y="4" width="8" height="10" rx="1" fill="#fff"/>
+  <path d="M5 6H9V7H5zM5 10H7V11H5z" fill="#1f5796"/>
+  <rect x="8" y="8" width="2" height="5" fill="#f08a00"/>
+</svg>

@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust toolchain
+        run: |
+          # Pinned: a newer clippy can reject unchanged code. Update on purpose, together with local development
+          rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy --no-self-update
+          rustup default 1.98.1
+      - name: Version and license check
+        shell: bash
+        run: |
+          node scripts/version.mjs
+          python scripts/build-licenses.py --check
+      - name: Core
+        shell: bash
+        working-directory: crates/sobapad-core
+        run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+      - name: App
+        shell: bash
+        working-directory: crates/sobapad-win
+        run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+      - name: Check normal exit
+        run: |
+          cargo build --locked --manifest-path crates/sobapad-win/Cargo.toml --target-dir crates/sobapad-win/target --config crates/sobapad-win/.cargo/config.toml
+          powershell -ExecutionPolicy Bypass -File scripts\check-exit.ps1 -Exe crates\sobapad-win\target\debug\sobapad.exe

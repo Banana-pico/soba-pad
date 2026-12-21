@@ -1,0 +1,22 @@
+[package]
+name = "sobapad-core"
+version = "2.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+encoding_rs = "0.8.44"
+chardetng = "1.0.0"
+thiserror = "2.0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1.13.1"
+read-fonts = "0.46"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[target.'cfg(windows)'.dependencies]
+# 保存時に、元のファイルの ACL・属性・代替データストリームを引き継ぐ(ReplaceFileW)
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

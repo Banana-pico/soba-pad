@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust toolchain
+        run: |
+          # Pinned: a newer clippy can reject unchanged code. Update on purpose, together with local development
+          rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy --no-self-update
+          rustup default 1.98.1
+      - name: Check tag, version and licenses
+        shell: bash
+        run: |
+          node scripts/version.mjs
+          test "v$(sed -nE 's/^version = "(.*)"/\1/p' crates/sobapad-win/Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
+          python scripts/build-licenses.py --check
+      - name: Test and audit
+        shell: bash
+        run: |
+          cargo install cargo-audit --locked --debug
+          for d in crates/sobapad-core crates/sobapad-win; do
+            (cd "$d" && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo audit)
+          done
+      - name: NSIS
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+      - name: Build installer and portable zip
+        run: powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
+      - name: Check normal exit
+        run: powershell -ExecutionPolicy Bypass -File scripts\check-exit.ps1
+      - name: Publish (draft)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '/^## \[/{p=index($0,"## ["v"]")==1;next} p' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --title "SobaPad $v" --notes-file notes.md \
+            "installer/out/SobaPad_${v}_x64-setup.exe" "installer/out/SobaPad_${v}_x64-portable.zip" "installer/out/SHA256SUMS.txt"
