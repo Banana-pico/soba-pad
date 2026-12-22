@@ -44,5 +44,6 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#v}"
           awk -v v="$v" '/^## \[/{p=index($0,"## ["v"]")==1;next} p' CHANGELOG.md > notes.md
+          printf '\n---\n\n[Code signing policy](https://github.com/%s#code-signing-policy)\n' "$GITHUB_REPOSITORY" >> notes.md
           gh release create "$GITHUB_REF_NAME" --draft --title "SobaPad $v" --notes-file notes.md \
             "installer/out/SobaPad_${v}_x64-setup.exe" "installer/out/SobaPad_${v}_x64-portable.zip" "installer/out/SHA256SUMS.txt"

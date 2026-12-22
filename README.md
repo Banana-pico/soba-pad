@@ -27,7 +27,25 @@ Rust と Win32・Direct2D・DirectWrite で作った、WebView を使わない�
 | `SHA256SUMS.txt` | 上の 2 つのハッシュ値 |
 
 > [!NOTE]
-> 配布物にはコード署名をしていないため、初回の実行時に Windows SmartScreen の警告が出ることがあります。気になる場合は、`Get-FileHash <ファイル>` の結果を `SHA256SUMS.txt` と見比べてください。
+> 配布物にはまだコード署名をしていないため、ダウンロード時や初回の実行時に Windows の警告が出ることがあります。
+>
+> - Edge で「一般的にダウンロードされていません」と出たら、「…」→「保存」→「保持する」を選びます
+> - 「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を選びます
+>
+> 実行する前に、PowerShell の `Get-FileHash <ファイル>` の結果を `SHA256SUMS.txt` と見比べると、改ざんされていないことを確かめられます。
+
+## Code signing policy
+
+コード署名の方針。配布物は、このリポジトリのソースから GitHub Actions(GitHub が用意する Windows の環境)だけでビルドします。手元でビルドしたファイルや、他から入手したバイナリを配布物として署名・公開することはありません。リリースごとに、署名の前に下の承認者が内容を確かめます。
+
+- Committers and reviewers(変更を書く人・外部からの変更をレビューする人): [Banana-pico](https://github.com/Banana-pico)
+- Approvers(署名を承認する人): [Banana-pico](https://github.com/Banana-pico)
+
+### Privacy policy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+このプログラムは、利用者が明示的に求めた場合(Markdown の閲覧ビューでリンクを開くなど)を除き、ネットワーク上の他のシステムへ情報を送りません。更新の確認や利用状況の送信(テレメトリ)もしません。
 
 ## データの保存先
 

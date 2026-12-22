@@ -33,6 +33,8 @@ VIAddVersionKey /LANG=1041 "ProductVersion" "${VERSION}"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 
+; Tell the user, before installing, what is registered in Windows (SignPath: warn about system changes)
+!define MUI_DIRECTORYPAGE_TEXT_TOP "${APP} を Windows の「プログラムから開く」と「既定のアプリ」の候補に登録します(既定のアプリは変えません)。登録はアンインストールで解除します。"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
