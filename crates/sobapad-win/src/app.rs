@@ -863,6 +863,10 @@ impl App {
                 self.jump_bookmark(!shift);
                 return;
             }
+            VK_F6 => {
+                self.split_toggle_focus();
+                return;
+            }
             VK_G if ctrl && !shift => {
                 self.open_goto_line();
                 return;
@@ -909,6 +913,10 @@ impl App {
         if self.find.focus == Focus::Editor
             && (self.md_key(vk, ctrl, shift) || self.csv_key(vk, ctrl))
         {
+            return;
+        }
+        // 分割の副ペインにフォーカスがあるときは、副ペインで直接編集・移動する
+        if self.find.focus == Focus::Editor && self.split_key(vk, ctrl, shift) {
             return;
         }
         let page = self.page_lines();

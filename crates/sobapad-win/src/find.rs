@@ -339,6 +339,10 @@ impl App {
     pub fn insert_text(&mut self, s: &str) {
         match self.find.focus {
             Focus::Editor => {
+                if self.split_active_focus() {
+                    self.split_insert_text(s);
+                    return;
+                }
                 if self.md_active() || self.csv_active() || self.reject_if_readonly() {
                     return;
                 }

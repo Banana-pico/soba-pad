@@ -241,6 +241,18 @@ fn all_items() -> Vec<Item> {
     add("表示", "画面を上下に分割", "", Cmd::SplitBottom);
     add("表示", "画面の分割を解除", "", Cmd::SplitClose);
     add(
+        "表示",
+        "分割ペインのフォーカスを切り替え",
+        "F6",
+        Cmd::SplitFocusToggle,
+    );
+    add(
+        "表示",
+        "分割ペインの同期スクロールを切り替え",
+        "",
+        Cmd::SplitSyncScroll,
+    );
+    add(
         "ファイル",
         "別のファイルと差分比較 (Diff)…",
         "",

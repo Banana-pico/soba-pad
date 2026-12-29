@@ -110,6 +110,18 @@ const TABLE: &[(&str, &str, &str, Cmd)] = &[
     ("view.splitBottom", "画面を上下に分割", "", Cmd::SplitBottom),
     ("view.splitClose", "画面の分割を解除", "", Cmd::SplitClose),
     (
+        "view.splitFocus",
+        "分割ペインのフォーカスを切り替え",
+        "F6",
+        Cmd::SplitFocusToggle,
+    ),
+    (
+        "view.splitSync",
+        "分割ペインの同期スクロールを切り替え",
+        "",
+        Cmd::SplitSyncScroll,
+    ),
+    (
         "file.compare",
         "別のファイルと差分比較",
         "",

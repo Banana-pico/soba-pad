@@ -377,6 +377,7 @@ impl App {
         let d = self.doc_mut();
         d.top = l;
         d.top_sub = i;
+        self.split_sync_delta(delta);
         self.invalidate();
     }
 

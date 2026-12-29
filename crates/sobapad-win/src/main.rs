@@ -262,7 +262,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 {
                     return;
                 }
-                if a.split_click(x as f32, y as f32) {
+                let shift_now = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+                if a.split_click(x as f32, y as f32, shift_now) {
                     return;
                 }
                 if a.banner_click(x as f32, y as f32) {
@@ -279,6 +280,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     return;
                 }
                 a.find.focus = crate::find::Focus::Editor;
+                a.split.focus = false;
                 let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
                 let alt = unsafe { GetKeyState(VK_MENU.0 as i32) } < 0;
                 let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
@@ -330,6 +332,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 }
                 if a.md_is_selecting() {
                     a.md_drag_to(x as f32, y as f32);
+                } else if a.split_drag(x as f32, y as f32) {
+                    // 副ペインのドラッグ選択
                 } else if a.dragging {
                     if a.rect.is_some() {
                         a.rect_update(x, y);
@@ -396,6 +400,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 a.rect = None;
                 a.font_up();
                 a.vbar_up();
+                a.split_drag_end();
                 a.tab_drag_end();
             });
             unsafe {

@@ -80,6 +80,8 @@ pub enum Cmd {
     SplitRight,
     SplitBottom,
     SplitClose,
+    SplitFocusToggle,
+    SplitSyncScroll,
     CompareFile,
     CompareTab(u8),
     Shortcuts,
@@ -912,6 +914,18 @@ impl App {
                         checked: false,
                         enabled: self.split.mode != crate::split::SplitMode::Off,
                     },
+                    Item::Cmd {
+                        label: "同期スクロール".into(),
+                        cmd: Cmd::SplitSyncScroll,
+                        checked: self.split.sync_scroll,
+                        enabled: self.split.mode != crate::split::SplitMode::Off,
+                    },
+                    Item::Cmd {
+                        label: "分割ペインのフォーカスを切り替え\tF6".into(),
+                        cmd: Cmd::SplitFocusToggle,
+                        checked: false,
+                        enabled: self.split.mode != crate::split::SplitMode::Off,
+                    },
                     cmd("別のファイルと差分比較…", Cmd::CompareFile),
                     Item::Sub(
                         "別のタブと差分比較".into(),
@@ -1223,6 +1237,8 @@ impl App {
             Cmd::SplitRight => self.set_split(crate::split::SplitMode::Right),
             Cmd::SplitBottom => self.set_split(crate::split::SplitMode::Bottom),
             Cmd::SplitClose => self.set_split(crate::split::SplitMode::Off),
+            Cmd::SplitFocusToggle => self.split_toggle_focus(),
+            Cmd::SplitSyncScroll => self.split_toggle_sync(),
             Cmd::CompareFile => self.compare_with_file(),
             Cmd::CompareTab(i) => self.compare_with_tab(i as usize),
             Cmd::SetTabSize(n) => {
