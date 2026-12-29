@@ -234,10 +234,43 @@ impl App {
         (self.md.borrow().total_h - (b - t) + 24.0 * self.g.scale).max(0.0)
     }
 
-    pub fn md_scroll_by(&self, px: f32) {
+    /// 現在の閲覧ビュー先頭に見えているブロックのソース行番号(0始まり)
+    pub(crate) fn md_top_src_line(&self) -> Option<usize> {
+        let c = self.md.borrow();
+        let y = self.doc().md_scroll.get();
+        c.items
+            .iter()
+            .find(|it| it.y + it.h > y)
+            .or_else(|| c.items.last())
+            .map(|it| it.src_line)
+    }
+
+    /// 閲覧ビューのスクロール位置を、同期対象の編集ペイン(主または副)へ反映する
+    pub(crate) fn md_sync_peer(&mut self) {
+        if self.split.mode == crate::split::SplitMode::Off || !self.split.sync_scroll {
+            return;
+        }
+        let Some(line) = self.md_top_src_line() else {
+            return;
+        };
+        let max = self.doc().line_count().saturating_sub(1);
+        let clamped = line.min(max);
+        if self.md_split_active() && !self.md_active() {
+            // 副ペイン(閲覧) → 主ペイン(編集)
+            let d = self.doc_mut();
+            d.top = clamped;
+            d.top_sub = 0;
+        } else if self.md_active() && !self.md_split_active() {
+            // 主ペイン(閲覧) → 副ペイン(編集)
+            self.split.top = clamped;
+        }
+    }
+
+    pub fn md_scroll_by(&mut self, px: f32) {
+        let max = self.md_max_scroll();
         let d = self.doc();
-        d.md_scroll
-            .set((d.md_scroll.get() + px).clamp(0.0, self.md_max_scroll()));
+        d.md_scroll.set((d.md_scroll.get() + px).clamp(0.0, max));
+        self.md_sync_peer();
         self.invalidate();
     }
 

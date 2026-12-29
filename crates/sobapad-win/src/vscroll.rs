@@ -133,9 +133,11 @@ impl App {
 
     fn vbar_set(&mut self, frac: f32) {
         let f = frac.clamp(0.0, 1.0);
+        let old_top = self.doc().top;
         if self.md_active() {
             let max = self.md_max_scroll();
             self.doc().md_scroll.set(f * max);
+            self.md_sync_peer();
         } else if let Some((total, _)) = self.wrap_rows() {
             let vis = self.page_lines() as f32;
             if total <= vis {
@@ -159,6 +161,10 @@ impl App {
             let d = self.doc_mut();
             d.top = line;
             d.top_sub = 0;
+            let delta = line as isize - old_top as isize;
+            if delta != 0 {
+                self.split_sync_delta(delta);
+            }
         } else {
             let (n, vis) = (self.doc().line_count(), self.page_lines());
             if n <= vis {
@@ -172,6 +178,10 @@ impl App {
             let d = self.doc_mut();
             d.top = line;
             d.top_sub = 0;
+            let delta = line as isize - old_top as isize;
+            if delta != 0 {
+                self.split_sync_delta(delta);
+            }
         }
         self.invalidate();
     }

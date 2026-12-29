@@ -406,6 +406,10 @@ impl App {
                 d.top_sub = i;
             }
         }
+        let top_delta = self.doc().top as isize - tl as isize;
+        if top_delta != 0 {
+            self.split_sync_delta(top_delta);
+        }
         // 横スクロール(折り返しなしのときだけ)
         if self.wrap_px().is_none() {
             let d = self.doc_mut();

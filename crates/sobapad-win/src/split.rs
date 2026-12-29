@@ -94,8 +94,8 @@ impl App {
         let sc = self.g.scale;
         let pad_x = 8.0 * sc;
         let w = self.ui_width("編集 | 閲覧") + pad_x * 2.0;
-        let right = r.2 - 8.0 * sc;
-        Some((right - w, right))
+        let left = r.0 + 8.0 * sc;
+        Some((left, left + w))
     }
 
     /// 主ペイン分割ヘッダのクリック処理
@@ -332,6 +332,21 @@ impl App {
         self.split.top = (self.split.top as isize + delta).clamp(0, max as isize) as usize;
     }
 
+    /// 副ペイン(編集)のスクロール量 `delta` を主ペインへ同期する
+    fn split_sync_to_main(&mut self, delta: isize) {
+        if self.split.mode == SplitMode::Off || !self.split.sync_scroll {
+            return;
+        }
+        if self.md_active() {
+            self.doc().md_goto.set(Some(self.split.top));
+            return;
+        }
+        let main_max = self.doc().line_count().saturating_sub(1);
+        let next = (self.doc().top as isize + delta).clamp(0, main_max as isize) as usize;
+        self.doc_mut().top = next;
+        self.doc_mut().top_sub = 0;
+    }
+
     pub fn set_split(&mut self, mode: SplitMode) {
         if self.split.mode == mode && mode != SplitMode::Off {
             self.split.mode = SplitMode::Off;
@@ -395,10 +410,15 @@ impl App {
         self.split.anchor = self.split.anchor.min(len);
         let line = self.docs[idx].pos_to_lc(self.split.caret).0;
         let vis = self.split_visible_lines();
+        let old_top = self.split.top;
         if line < self.split.top {
             self.split.top = line;
         } else if line >= self.split.top + vis {
             self.split.top = line + 1 - vis;
+        }
+        let delta = self.split.top as isize - old_top as isize;
+        if delta != 0 {
+            self.split_sync_to_main(delta);
         }
         self.invalidate();
     }
@@ -509,12 +529,11 @@ impl App {
         }
         let idx = self.split_doc_index();
         let max = self.docs[idx].line_count().saturating_sub(1);
+        let old_top = self.split.top;
         self.split.top = (self.split.top as isize + rows).clamp(0, max as isize) as usize;
-        if self.split.sync_scroll {
-            let main_max = self.doc().line_count().saturating_sub(1);
-            let next = (self.doc().top as isize + rows).clamp(0, main_max as isize) as usize;
-            self.doc_mut().top = next;
-            self.doc_mut().top_sub = 0;
+        let delta = self.split.top as isize - old_top as isize;
+        if delta != 0 {
+            self.split_sync_to_main(delta);
         }
         self.invalidate();
         true
@@ -533,16 +552,15 @@ impl App {
         let close = (right - close_w, right);
         right = close.0 - gap;
 
-        // 同期ボタン
+        // 同期ボタン(右寄せ)
         let sync_w = self.ui_width("同期") + pad_x * 2.0;
         let sync = (right - sync_w, right);
-        right = sync.0 - gap;
 
-        // Markdown 文書表示中のみ「編集 | 閲覧」トグル
+        // Markdown 文書表示中のみ「編集 | 閲覧」トグル(左寄せ)
         let md_toggle = if d.lang_name() == "Markdown" {
             let w = self.ui_width("編集 | 閲覧") + pad_x * 2.0;
-            let b = (right - w, right);
-            Some(b)
+            let left = r.0 + 8.0 * sc;
+            Some((left, left + w))
         } else {
             None
         };

@@ -406,7 +406,7 @@ checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 
 [[package]]
 name = "sobapad-core"
-version = "2.6.0"
+version = "2.6.1"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -420,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "sobapad-win"
-version = "2.6.0"
+version = "2.6.1"
 dependencies = [
  "embed-resource",
  "pulldown-cmark",
