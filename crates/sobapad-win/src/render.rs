@@ -42,12 +42,18 @@ impl App {
             .collect();
         let u: Vec<u16> = shown.encode_utf16().collect();
         let layout = unsafe {
-            self.g
+            let l = self
+                .g
                 .dw
                 .as_ref()
                 .unwrap()
                 .CreateTextLayout(&u, self.g.fmt.as_ref().unwrap(), 100000.0, self.g.lh)
-                .unwrap()
+                .unwrap();
+            let tab_px = self.g.cw * self.doc().tab_size.clamp(1, 16) as f32;
+            if tab_px > 0.0 {
+                let _ = l.SetIncrementalTabStop(tab_px);
+            }
+            l
         };
         if !self.settings.ligatures {
             self.no_ligatures(&layout, u.len() as u32);
@@ -649,6 +655,7 @@ impl App {
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
             }
+            self.draw_banner(&rt, &p);
             self.draw_find_bar(&rt, &p);
 
             // ---- エディタ領域
@@ -736,6 +743,22 @@ impl App {
                         if r.line == cl { &b_fg } else { &b_gutfg },
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                         DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                }
+                // ブックマーク行の印(行番号ガターの左端)
+                if r.idx == 0 && d.is_bookmarked(r.line) {
+                    rt.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: self.ed_left() + 2.0 * sc,
+                                top: y + 2.0 * sc,
+                                right: self.ed_left() + 5.5 * sc,
+                                bottom: y + g.lh - 2.0 * sc,
+                            },
+                            radiusX: 1.5 * sc,
+                            radiusY: 1.5 * sc,
+                        },
+                        &br(rgb(p.accent, 0.9)),
                     );
                 }
                 // 折りたたみの印(行番号の右)。現行は CodeMirror の foldGutter
@@ -950,6 +973,7 @@ impl App {
                 &b_border,
             );
 
+            self.draw_split(&rt, &p);
             self.draw_fif(&rt, &p);
             self.draw_sidebar(&rt, &p);
             self.draw_outline(&rt, &p);
@@ -1049,6 +1073,16 @@ impl App {
             );
             // 並び順(左→右): 文書の状態 | 文書の形式 | 表示と入力の補助 | パネル | ウィンドウ。
             // 幅が変わる項目(位置・文字数)を左端に置き、右側の項目が文字数の増減で動かないようにする
+            let indent_full = if d.insert_spaces {
+                format!("スペース: {}", d.tab_size)
+            } else {
+                format!("タブ: {}", d.tab_size)
+            };
+            let indent_short = if d.insert_spaces {
+                format!("Sp:{}", d.tab_size)
+            } else {
+                format!("Tb:{}", d.tab_size)
+            };
             let mut entries: Vec<Entry> = vec![
                 Entry::new(
                     &format!("行 {}, 桁 {}", cl + 1, cc + 1),
@@ -1058,6 +1092,7 @@ impl App {
                 ),
                 tag(&count_label, &count_short, StatusHit::Count, 10),
                 tag(lang, lang, StatusHit::Lang, 9),
+                tag(&indent_full, &indent_short, StatusHit::Indent, 8),
                 tag(&enc, &enc, StatusHit::Encoding, 0),
                 tag(eol, eol, StatusHit::Eol, 0),
                 tag(&wrap_label, &wrap_short, StatusHit::Wrap, 8),
@@ -1076,8 +1111,16 @@ impl App {
                 let (full, short) = crate::statusbar::md_mode_labels(md_on);
                 entries.insert(5, tag(&full, short, StatusHit::MdView, 6));
             }
-            for e in entries.iter_mut().take(5) {
-                e.left = true; // 先頭 5 件(位置・文字数・言語・文字コード・改行)が「状態」グループ
+            if let Some(ts) = d.tail.as_ref() {
+                let (full, short) = if ts.missing {
+                    ("追従中(消失)", "追従")
+                } else {
+                    ("追従中(tail)", "追従")
+                };
+                entries.insert(5, tag(full, short, StatusHit::Tail, 0));
+            }
+            for e in entries.iter_mut().take(6) {
+                e.left = true; // 先頭 6 件(位置・文字数・言語・インデント・文字コード・改行)が「状態」グループ
             }
             let gap = 16.0 * sc;
             // 状態(左)と操作(右)の間に最低 24px の余白を残す
@@ -1201,7 +1244,7 @@ impl App {
                 self.ui_text(&rt, &self.msg, lx, yc, &b_text);
                 rt.PopAxisAlignedClip();
             }
-            if !self.palette.open && !self.sui.open && !self.hist.open {
+            if !self.palette.open && !self.sui.open && !self.hist.open && !self.compare.open {
                 self.draw_tooltip(&rt, &p);
             }
             self.draw_assist(&rt, &p);
@@ -1211,6 +1254,7 @@ impl App {
             self.draw_font_panel(&rt, &p);
             self.draw_shortcuts(&rt, &p);
             self.draw_history(&rt, &p);
+            self.draw_compare(&rt, &p);
             self.draw_palette(&rt, &p);
             self.draw_panel_bars(&rt, &p);
             if rt.EndDraw(None, None).is_err() {

@@ -31,6 +31,12 @@ pub struct Settings {
     pub column: u32,
     /// 桁ガイド(縦線)を表示するか
     pub ruler: bool,
+    /// タブ幅(1〜16、既定 4)
+    pub tab_size: u8,
+    /// Tab キーでスペースを挿入するか(false ならタブ文字)
+    pub insert_spaces: bool,
+    /// ファイルを開いたとき内容からインデント設定を自動判定するか
+    pub auto_indent_detect: bool,
     /// 入力補完のポップアップ: "auto"(コード言語のみ) / "on" / "off"
     pub complete_mode: String,
     /// 括弧・引用符の自動補完: "auto"(コード言語のみ) / "on" / "off"
@@ -75,6 +81,9 @@ impl Default for Settings {
             wrap_mode: "off".into(),
             column: 80,
             ruler: false,
+            tab_size: 4,
+            insert_spaces: true,
+            auto_indent_detect: true,
             complete_mode: "auto".into(),
             brackets_mode: "auto".into(),
             new_encoding: "UTF-8".into(),
@@ -118,6 +127,7 @@ impl Settings {
             self.wrap_mode = d.wrap_mode;
         }
         self.column = self.column.clamp(20, 400);
+        self.tab_size = self.tab_size.clamp(1, 16);
         // ショートカット: ID は英数字と . _ - のみ(64 文字まで)、キーは 40 文字まで、全体で 300 件まで
         self.shortcuts = std::mem::take(&mut self.shortcuts)
             .into_iter()

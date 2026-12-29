@@ -12,6 +12,8 @@ use crate::gfx::{Pal, rgb};
 pub struct VBar {
     /// ドラッグ中: つまみの上端からつかんだ位置までの距離(px)
     drag: Option<f32>,
+    /// 横スクロールバーのドラッグ中: つまみの左端からつかんだ位置までの距離(px)
+    hdrag: Option<f32>,
     /// パネルのバーのドラッグ中: (どのパネルか, つかんだ位置)
     panel_drag: Option<(Panel, f32)>,
 }
@@ -179,6 +181,9 @@ impl App {
         if self.panel_click(x, y) {
             return true;
         }
+        if self.hbar_click(x, y) {
+            return true;
+        }
         if !self.vbar_has(x, y) {
             return false;
         }
@@ -195,14 +200,23 @@ impl App {
         unsafe {
             SetCapture(self.hwnd);
         }
-        self.vbar_move(y);
+        self.vbar_move(x, y);
         true
     }
 
     /// ドラッグ中のマウス移動
-    pub fn vbar_move(&mut self, y: f32) {
+    pub fn vbar_move(&mut self, x: f32, y: f32) {
         if self.vbar.panel_drag.is_some() {
             self.panel_drag_to(y);
+            return;
+        }
+        if let Some(grab) = self.vbar.hdrag {
+            if let Some(pos) = self.hbar_pos() {
+                let (_, w) = self.hbar_thumb(&pos);
+                let (l, _, r, _) = self.hbar_track();
+                let room = (r - l - w).max(1.0);
+                self.hbar_set((x - grab - l) / room);
+            }
             return;
         }
         let Some(grab) = self.vbar.drag else {
@@ -220,12 +234,146 @@ impl App {
     pub fn vbar_up(&mut self) {
         let a = self.vbar.drag.take().is_some();
         let b = self.vbar.panel_drag.take().is_some();
-        if a || b {
+        let c = self.vbar.hdrag.take().is_some();
+        if a || b || c {
             self.invalidate();
         }
     }
 
+    // ---- 横スクロールバー(折り返しオフ時) ----
+    fn hbar_track(&self) -> (f32, f32, f32, f32) {
+        let (_, tx) = self.gutter();
+        let r = self.ed_right() - 14.0 * self.g.scale;
+        let b = self.work_bottom();
+        (tx, b - 14.0 * self.g.scale, r.max(tx + 1.0), b)
+    }
+
+    fn hbar_metrics(&self) -> Option<(usize, usize)> {
+        if self.settings.wrap_mode != "off" || self.md_active() {
+            return None;
+        }
+        let (l, _, r, _) = self.hbar_track();
+        let view = ((r - l) / self.g.cw.max(1.0)).floor() as usize;
+        if view == 0 {
+            return None;
+        }
+        let d = self.doc();
+        let start = d.top.min(d.line_count());
+        let end = (start + self.page_lines() + 20).min(d.line_count());
+        let mut max_cols = d.left + view;
+        for line in start..end {
+            max_cols = max_cols.max(d.line_len(line) + 4);
+        }
+        if max_cols <= view {
+            return None;
+        }
+        Some((max_cols, view))
+    }
+
+    fn hbar_pos(&self) -> Option<Pos> {
+        let (total, view) = self.hbar_metrics()?;
+        let span = (total - view).max(1) as f32;
+        Some(Pos {
+            frac: (self.doc().left as f32 / span).clamp(0.0, 1.0),
+            size: (view as f32 / total as f32).clamp(0.0, 1.0),
+        })
+    }
+
+    fn hbar_thumb(&self, pos: &Pos) -> (f32, f32) {
+        let (l, _, r, _) = self.hbar_track();
+        let w = ((r - l) * pos.size).max(28.0 * self.g.scale).min(r - l);
+        (l + (r - l - w) * pos.frac, w)
+    }
+
+    fn hbar_set(&mut self, frac: f32) {
+        let Some((total, view)) = self.hbar_metrics() else {
+            return;
+        };
+        let span = total.saturating_sub(view) as f32;
+        self.doc_mut().left = (frac.clamp(0.0, 1.0) * span).round() as usize;
+        self.invalidate();
+    }
+
+    pub fn hbar_has(&self, x: f32, y: f32) -> bool {
+        if self.hbar_pos().is_none() {
+            return false;
+        }
+        let (l, t, r, b) = self.hbar_track();
+        x >= l && x < r && y >= t && y < b
+    }
+
+    fn hbar_click(&mut self, x: f32, y: f32) -> bool {
+        if !self.hbar_has(x, y) {
+            return false;
+        }
+        let Some(pos) = self.hbar_pos() else {
+            return false;
+        };
+        let (left, w) = self.hbar_thumb(&pos);
+        let grab = if x >= left && x < left + w {
+            x - left
+        } else {
+            w / 2.0
+        };
+        self.vbar.hdrag = Some(grab);
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+        self.vbar_move(x, y);
+        true
+    }
+
+    fn draw_hbar(&self, rt: &ID2D1HwndRenderTarget, p: &Pal) {
+        let Some(pos) = self.hbar_pos() else {
+            return;
+        };
+        let sc = self.g.scale;
+        let (l, t, r, b) = self.hbar_track();
+        let (mx, my) = self.mouse;
+        let near = mx >= l && mx < r && my >= t && my < b;
+        let active = self.vbar.hdrag.is_some();
+        let hot = near || active;
+        let (left, w) = self.hbar_thumb(&pos);
+        let h = if hot { 9.0 * sc } else { 5.0 * sc };
+        let y1 = b - 2.0 * sc;
+        let br = |c: u32, a: f32| unsafe { rt.CreateSolidColorBrush(&rgb(c, a), None).unwrap() };
+        unsafe {
+            if hot {
+                rt.FillRectangle(
+                    &D2D_RECT_F {
+                        left: l,
+                        top: y1 - h - 2.0 * sc,
+                        right: r,
+                        bottom: b,
+                    },
+                    &br(p.border, 0.3),
+                );
+            }
+            let a = if active {
+                0.9
+            } else if hot {
+                0.7
+            } else {
+                0.45
+            };
+            rt.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left,
+                        top: y1 - h,
+                        right: left + w,
+                        bottom: y1,
+                    },
+                    radiusX: h / 2.0,
+                    radiusY: h / 2.0,
+                },
+                &br(p.muted, a),
+            );
+        }
+    }
+
     pub fn draw_vbar(&self, rt: &ID2D1HwndRenderTarget, p: &Pal) {
+        self.draw_hbar(rt, p);
         let Some(pos) = self.vbar_pos() else {
             return;
         };

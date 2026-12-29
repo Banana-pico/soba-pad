@@ -82,6 +82,15 @@ pub struct Doc {
     pub md_view: bool,
     pub md_scroll: std::cell::Cell<f32>,
     pub md_goto: std::cell::Cell<Option<usize>>,
+    /// 文字化け警告バーの情報
+    pub mojibake: Option<crate::banner::MojibakeInfo>,
+    /// 末尾追従(tail)モードの状態
+    pub tail: Option<crate::banner::TailState>,
+    /// このタブのインデント幅(1〜16)とスペース挿入の有無
+    pub tab_size: u8,
+    pub insert_spaces: bool,
+    /// ブックマークされた論理行番号(0 始まり)
+    pub bookmarks: std::collections::BTreeSet<usize>,
 }
 
 /// これを超える文書では、言語解析とシンタックスハイライトを無効にする(現行版と同じ 20 MiB)
@@ -133,6 +142,11 @@ impl Doc {
             md_view: false,
             md_scroll: std::cell::Cell::new(0.0),
             md_goto: std::cell::Cell::new(None),
+            mojibake: None,
+            tail: None,
+            tab_size: 4,
+            insert_spaces: true,
+            bookmarks: std::collections::BTreeSet::new(),
         };
         d.detect_language();
         d
@@ -142,13 +156,17 @@ impl Doc {
     pub fn open(path: &Path, encoding: Option<&str>) -> Result<Doc, FileError> {
         let bytes = fs::read(path)?;
         let d = decode_detailed(&bytes, encoding)?;
+        let mojibake = crate::banner::MojibakeInfo::detect(
+            &bytes,
+            &d.meta.encoding,
+            sobapad_core::file::count_replacement(&d.text),
+            d.confident,
+            encoding.is_some(),
+        );
         drop(bytes);
-        Ok(Doc::with_text(
-            &d.text,
-            Some(path.to_path_buf()),
-            d.meta,
-            stamp_of(path),
-        ))
+        let mut doc = Doc::with_text(&d.text, Some(path.to_path_buf()), d.meta, stamp_of(path));
+        doc.mojibake = mojibake;
+        Ok(doc)
     }
 
     /// Undo 履歴が大きくなりすぎたら、古い方から捨てる(巨大文書への置換などを繰り返してもメモリを使い切らない)
@@ -185,11 +203,13 @@ impl Doc {
         self.rope = n.rope;
         self.meta = n.meta;
         self.stamp = n.stamp;
+        self.mojibake = n.mojibake;
         self.undo.clear();
         self.redo.clear();
         self.extra.clear();
         self.folds.clear();
         self.hidden.clear();
+        self.bookmarks.clear();
         self.syntax = None;
         self.dirty = false;
         self.rev += 1;
@@ -288,6 +308,75 @@ impl Doc {
         self.syntax = want.and_then(Syntax::new);
         self.lang_auto = self.syntax.is_some();
         true
+    }
+
+    /// 1 段階のインデントに使う文字列
+    pub fn indent_unit(&self) -> String {
+        if self.insert_spaces {
+            " ".repeat(self.tab_size.clamp(1, 16) as usize)
+        } else {
+            "\t".to_string()
+        }
+    }
+
+    /// 設定を反映し、必要なら本文の先頭からタブ幅とスペース/タブを自動判定する
+    pub fn apply_indent_settings(&mut self, default_size: u8, default_spaces: bool, detect: bool) {
+        self.tab_size = default_size.clamp(1, 16);
+        self.insert_spaces = default_spaces;
+        if !detect {
+            return;
+        }
+        let (mut tab_lines, mut space_lines) = (0usize, 0usize);
+        let mut diff_counts = [0usize; 9]; // 1..=8 の差分の頻度
+        let mut prev_spaces = 0usize;
+        for line in 0..self.rope.len_lines().min(500) {
+            let l = self.rope.line(line);
+            let mut chars = l.chars();
+            match chars.next() {
+                Some('\t') => {
+                    tab_lines += 1;
+                    prev_spaces = 0;
+                }
+                Some(' ') => {
+                    let mut n = 1usize;
+                    for c in chars {
+                        if c == ' ' {
+                            n += 1;
+                        } else if matches!(c, '\n' | '\r' | '\t') {
+                            n = 0;
+                            break;
+                        } else {
+                            break;
+                        }
+                    }
+                    if n > 0 {
+                        space_lines += 1;
+                        let diff = n.abs_diff(prev_spaces);
+                        if (2..=8).contains(&diff) {
+                            diff_counts[diff] += 1;
+                        }
+                        prev_spaces = n;
+                    }
+                }
+                _ => prev_spaces = 0,
+            }
+        }
+        if tab_lines == 0 && space_lines == 0 {
+            return;
+        }
+        if tab_lines > space_lines {
+            self.insert_spaces = false;
+        } else {
+            self.insert_spaces = true;
+            // 2 / 4 / 8 のうち最も頻度が高い差分を採用(同率なら 4 を優先)
+            let best = [4usize, 2, 8]
+                .into_iter()
+                .max_by_key(|&w| diff_counts[w])
+                .filter(|&w| diff_counts[w] > 0);
+            if let Some(w) = best {
+                self.tab_size = w as u8;
+            }
+        }
     }
 
     /// いま使っている言語(プレーンテキストなら None)

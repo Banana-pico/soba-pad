@@ -5,9 +5,6 @@ use crate::doc::{Doc, Sel};
 use crate::multi::Replacement;
 use crate::syntax::Lang;
 
-/// インデントの単位(CodeMirror の既定: 空白 2 つ)
-const INDENT: &str = "  ";
-
 impl Doc {
     fn line_start(&self, line: usize) -> usize {
         self.rope.line_to_char(line)
@@ -345,13 +342,15 @@ impl Doc {
 
     /// インデントを増やす/減らす(選択行すべて。増やすときは空行を除く)
     pub fn indent(&mut self, more: bool) {
+        let unit = self.indent_unit();
+        let width = self.tab_size.clamp(1, 16) as usize;
         let mut reps: Vec<Replacement> = Vec::new();
         for (a, b) in self.line_ranges() {
             for l in a..=b {
                 let s = self.line_start(l);
                 if more {
                     if self.line_len(l) > 0 {
-                        reps.push((s, s, INDENT.into(), false));
+                        reps.push((s, s, unit.clone(), false));
                     }
                 } else {
                     let first = self.rope.get_char(s);
@@ -361,7 +360,7 @@ impl Doc {
                         self.rope
                             .line(l)
                             .chars()
-                            .take(INDENT.len())
+                            .take(width)
                             .take_while(|c| *c == ' ')
                             .count()
                     };
@@ -371,6 +370,44 @@ impl Doc {
                 }
             }
         }
+        if !reps.is_empty() {
+            self.apply_group_with(reps, false);
+        }
+    }
+
+    /// 文書全体の行頭インデントをスペースまたはタブへ一括変換する(1 回の Undo で戻る)
+    pub fn convert_indent(&mut self, to_spaces: bool) {
+        let width = self.tab_size.clamp(1, 16) as usize;
+        let mut reps: Vec<Replacement> = Vec::new();
+        for l in 0..self.line_count() {
+            let s = self.line_start(l);
+            let lead: String = self
+                .rope
+                .line(l)
+                .chars()
+                .take_while(|c| matches!(c, ' ' | '\t'))
+                .collect();
+            if lead.is_empty() {
+                continue;
+            }
+            let mut cols = 0usize;
+            for c in lead.chars() {
+                if c == '\t' {
+                    cols += width - (cols % width);
+                } else {
+                    cols += 1;
+                }
+            }
+            let new = if to_spaces {
+                " ".repeat(cols)
+            } else {
+                format!("{}{}", "\t".repeat(cols / width), " ".repeat(cols % width))
+            };
+            if new != lead {
+                reps.push((s, s + lead.chars().count(), new, false));
+            }
+        }
+        self.insert_spaces = to_spaces;
         if !reps.is_empty() {
             self.apply_group_with(reps, false);
         }
@@ -501,8 +538,10 @@ mod tests {
     }
 
     #[test]
-    fn indent_adds_two_spaces_skipping_blank_lines_and_removes_up_to_two() {
+    fn indent_adds_configured_spaces_skipping_blank_lines_and_removes() {
         let mut d = doc("a\n\n  b\n");
+        d.tab_size = 2;
+        d.insert_spaces = true;
         d.anchor = 0;
         d.caret = d.len_chars();
         d.indent(true);
@@ -510,5 +549,30 @@ mod tests {
         d.indent(false);
         d.indent(false);
         assert_eq!(d.rope.to_string(), "a\n\nb\n");
+    }
+
+    #[test]
+    fn indent_with_tabs_and_conversion() {
+        let mut d = doc("    a\n\t\tb\n");
+        d.tab_size = 4;
+        d.insert_spaces = true;
+        d.convert_indent(false);
+        assert!(!d.insert_spaces);
+        assert_eq!(d.rope.to_string(), "\ta\n\t\tb\n");
+        d.convert_indent(true);
+        assert!(d.insert_spaces);
+        assert_eq!(d.rope.to_string(), "    a\n        b\n");
+    }
+
+    #[test]
+    fn auto_detect_indent_distinguishes_tabs_and_space_widths() {
+        let mut d2 = doc("fn main() {\n  let x = 1;\n  if x > 0 {\n    x\n  }\n}\n");
+        d2.apply_indent_settings(4, true, true);
+        assert!(d2.insert_spaces);
+        assert_eq!(d2.tab_size, 2);
+
+        let mut dt = doc("all:\n\techo hi\n\techo bye\n");
+        dt.apply_indent_settings(4, true, true);
+        assert!(!dt.insert_spaces);
     }
 }

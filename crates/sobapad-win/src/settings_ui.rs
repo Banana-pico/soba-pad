@@ -107,6 +107,34 @@ fn rows() -> Vec<Row> {
                 set: |s, v| s.column = v as u32,
             },
         ),
+        r(
+            "桁ガイド(縦線)を表示",
+            "指定した桁数の位置にガイド線を表示します",
+            Kind::Check(|s| s.ruler, |s, v| s.ruler = v),
+        ),
+        r(
+            "タブ幅",
+            "タブ文字の表示幅とインデント幅(1〜16)",
+            Kind::Number {
+                min: 1.0,
+                max: 16.0,
+                step: 1.0,
+                dec: 0,
+                unit: "桁",
+                get: |s| s.tab_size as f32,
+                set: |s, v| s.tab_size = v as u8,
+            },
+        ),
+        r(
+            "Tab キーでスペースを挿入",
+            "オフにするとタブ文字(\\t)を挿入します",
+            Kind::Check(|s| s.insert_spaces, |s, v| s.insert_spaces = v),
+        ),
+        r(
+            "ファイルからインデントを自動判定",
+            "開いたファイルの内容からタブ幅とスペース/タブを推定します",
+            Kind::Check(|s| s.auto_indent_detect, |s, v| s.auto_indent_detect = v),
+        ),
         r("新規ファイルの既定", "", Kind::Header),
         r(
             "文字コード",

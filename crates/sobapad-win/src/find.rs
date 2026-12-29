@@ -19,6 +19,7 @@ use crate::search;
 pub enum Focus {
     Editor,
     FifQuery,
+    FifReplace,
     FifInclude,
     Palette,
     Outline,
@@ -40,6 +41,7 @@ pub enum FindHit {
     Close,
     ReplaceOne,
     ReplaceAll,
+    InSelection,
 }
 
 pub struct FindState {
@@ -50,10 +52,14 @@ pub struct FindState {
     pub case: bool,
     pub word: bool,
     pub regex: bool,
+    pub in_selection: bool,
     pub re: Option<Regex>,
     pub err: Option<String>,
     pub count: Option<usize>,
     pub msg: String,
+    pub query_hist: Vec<String>,
+    pub replace_hist: Vec<String>,
+    pub hist_idx: Option<usize>,
 }
 
 impl Default for FindState {
@@ -66,10 +72,14 @@ impl Default for FindState {
             case: false,
             word: false,
             regex: false,
+            in_selection: false,
             re: None,
             err: None,
             count: None,
             msg: String::new(),
+            query_hist: Vec::new(),
+            replace_hist: Vec::new(),
+            hist_idx: None,
         }
     }
 }
@@ -107,9 +117,9 @@ impl App {
         }
     }
 
-    /// エディタ領域の上端(タブ列と、開いていれば検索バーの下)
+    /// エディタ領域の上端(タブ列と、開いていれば警告バー・検索バーの下)
     pub fn ed_top(&self) -> f32 {
-        self.g.top_px + self.find_h()
+        self.g.top_px + self.banner_h() + self.find_h()
     }
 
     // ---- 開閉・検索の実行 ----
@@ -141,8 +151,14 @@ impl App {
         let f = &self.find;
         match search::build(&f.query.text, f.case, f.word, f.regex) {
             Ok(re) => {
-                let n = (self.doc().len_chars() < COUNT_MAX_CHARS)
-                    .then(|| search::count(&self.doc().rope, &re, 100_000));
+                let multi = search::is_multiline(&f.query.text, f.regex);
+                let n = (self.doc().len_chars() < COUNT_MAX_CHARS).then(|| {
+                    if multi {
+                        search::count_multiline(&self.doc().rope, &re, 100_000)
+                    } else {
+                        search::count(&self.doc().rope, &re, 100_000)
+                    }
+                });
                 self.find.err = None;
                 self.find.count = n;
                 self.find.re = Some(re);
@@ -159,14 +175,83 @@ impl App {
         self.invalidate();
     }
 
+    fn push_find_history(&mut self, is_replace: bool) {
+        let text = if is_replace {
+            self.find.replace.text.clone()
+        } else {
+            self.find.query.text.clone()
+        };
+        if text.is_empty() {
+            return;
+        }
+        let hist = if is_replace {
+            &mut self.find.replace_hist
+        } else {
+            &mut self.find.query_hist
+        };
+        if hist.last().map(String::as_str) != Some(text.as_str()) {
+            hist.retain(|h| h != &text);
+            hist.push(text);
+            if hist.len() > 30 {
+                hist.remove(0);
+            }
+        }
+        self.find.hist_idx = None;
+    }
+
+    fn step_find_history(&mut self, up: bool) {
+        let is_replace = self.find.focus == Focus::Replace;
+        let len = if is_replace {
+            self.find.replace_hist.len()
+        } else {
+            self.find.query_hist.len()
+        };
+        if len == 0 {
+            return;
+        }
+        let next_idx = match self.find.hist_idx {
+            None if up => Some(len - 1),
+            None => None,
+            Some(i) if up => Some(i.saturating_sub(1)),
+            Some(i) if i + 1 < len => Some(i + 1),
+            Some(_) => None,
+        };
+        self.find.hist_idx = next_idx;
+        let text = next_idx
+            .map(|i| {
+                if is_replace {
+                    self.find.replace_hist[i].clone()
+                } else {
+                    self.find.query_hist[i].clone()
+                }
+            })
+            .unwrap_or_default();
+        if is_replace {
+            self.find.replace.set(&text);
+            self.invalidate();
+        } else {
+            self.find.query.set(&text);
+            self.refresh_find(true);
+        }
+    }
+
     /// 次/前の一致へ。`from_start` なら現在の選択の先頭から探す(入力中の絞り込み用)
     pub fn find_step(&mut self, forward: bool, from_start: bool) {
         let Some(re) = self.find.re.clone() else {
             return;
         };
+        if !from_start {
+            self.push_find_history(false);
+        }
         let (a, b) = self.doc().sel();
         let pos = if forward && !from_start { b } else { a };
-        match search::find_next(&self.doc().rope, &re, pos, forward) {
+        let multi = search::is_multiline(&self.find.query.text, self.find.regex);
+        let hit = if multi {
+            search::find_next_multiline(&self.doc().rope, &re, pos, forward)
+        } else {
+            search::find_next(&self.doc().rope, &re, pos, forward)
+        };
+        match hit {
             Some((s, e)) => {
                 let d = self.doc_mut();
                 d.anchor = s;
@@ -182,9 +267,14 @@ impl App {
     }
 
     pub fn replace_one(&mut self) {
+        if self.reject_if_readonly() {
+            return;
+        }
         let Some(re) = self.find.re.clone() else {
             return;
         };
+        self.push_find_history(false);
+        self.push_find_history(true);
         let sel = self.doc().selected_text();
         let is_match = !sel.is_empty()
             && re
@@ -193,7 +283,8 @@ impl App {
         if is_match {
             let repl = self.find.replace.text.clone();
             let new = if self.find.regex {
-                re.replace(&sel, repl.as_str()).into_owned()
+                let exp = search::unescape_replace(&repl);
+                re.replace(&sel, exp.as_str()).into_owned()
             } else {
                 re.replace(&sel, NoExpand(&repl)).into_owned()
             };
@@ -205,11 +296,30 @@ impl App {
     }
 
     pub fn replace_all(&mut self) {
+        if self.reject_if_readonly() {
+            return;
+        }
         let Some(re) = self.find.re.clone() else {
             return;
         };
+        self.push_find_history(false);
+        self.push_find_history(true);
         let repl = self.find.replace.text.clone();
-        match search::replace_all(&self.doc().rope, &re, &repl, !self.find.regex) {
+        let multi = search::is_multiline(&self.find.query.text, self.find.regex);
+        let res = if self.find.in_selection {
+            let (a, b) = self.doc().sel();
+            if a == b {
+                self.find.msg = "選択範囲がありません".into();
+                self.invalidate();
+                return;
+            }
+            search::replace_in_range(&self.doc().rope, &re, &repl, !self.find.regex, a, b)
+        } else if multi {
+            search::replace_all_multiline(&self.doc().rope, &re, &repl, !self.find.regex)
+        } else {
+            search::replace_all(&self.doc().rope, &re, &repl, !self.find.regex)
+        };
+        match res {
             Some((s, e, text, n)) => {
                 self.doc_mut().apply(s, e - s, &text, true);
                 self.doc_mut().caret = s;
@@ -229,7 +339,7 @@ impl App {
     pub fn insert_text(&mut self, s: &str) {
         match self.find.focus {
             Focus::Editor => {
-                if self.md_active() {
+                if self.md_active() || self.reject_if_readonly() {
                     return;
                 }
                 let mut cs = s.chars();
@@ -252,7 +362,7 @@ impl App {
                 self.find.replace.insert(s);
                 self.invalidate();
             }
-            Focus::FifQuery | Focus::FifInclude => {
+            Focus::FifQuery | Focus::FifReplace | Focus::FifInclude => {
                 self.field_mut().insert(s);
                 self.invalidate();
             }
@@ -281,6 +391,7 @@ impl App {
             Focus::Palette => &mut self.palette.field,
             Focus::FontMain | Focus::FontJa => self.font_field_mut(),
             Focus::FifQuery => &mut self.fif.query,
+            Focus::FifReplace => &mut self.fif.replace,
             Focus::FifInclude => &mut self.fif.include,
             _ => &mut self.find.query,
         }
@@ -354,21 +465,28 @@ impl App {
                 _ => false,
             };
         }
-        if matches!(self.find.focus, Focus::FifQuery | Focus::FifInclude) {
+        if matches!(
+            self.find.focus,
+            Focus::FifQuery | Focus::FifReplace | Focus::FifInclude
+        ) {
             return match VIRTUAL_KEY(vk) {
                 VK_ESCAPE => {
                     self.close_fif();
                     true
                 }
                 VK_RETURN => {
-                    self.run_fif();
+                    if self.find.focus == Focus::FifReplace {
+                        self.run_fif_replace();
+                    } else {
+                        self.run_fif();
+                    }
                     true
                 }
                 VK_TAB => {
-                    self.find.focus = if self.find.focus == Focus::FifQuery {
-                        Focus::FifInclude
-                    } else {
-                        Focus::FifQuery
+                    self.find.focus = match self.find.focus {
+                        Focus::FifQuery => Focus::FifReplace,
+                        Focus::FifReplace => Focus::FifInclude,
+                        _ => Focus::FifQuery,
                     };
                     self.invalidate();
                     true
@@ -398,6 +516,8 @@ impl App {
         }
         match VIRTUAL_KEY(vk) {
             VK_ESCAPE => self.close_find(),
+            VK_UP => self.step_find_history(true),
+            VK_DOWN => self.step_find_history(false),
             VK_RETURN => {
                 if self.find.focus == Focus::Query {
                     self.find_step(!shift, false);
@@ -421,7 +541,7 @@ impl App {
     // ---- 配置 ----
     fn find_layout(&self) -> Vec<(FindHit, FRect)> {
         let sc = self.g.scale;
-        let (y1, row_h) = (self.g.top_px + 6.0 * sc, 26.0 * sc);
+        let (y1, row_h) = (self.g.top_px + self.banner_h() + 6.0 * sc, 26.0 * sc);
         let y2 = y1 + 32.0 * sc;
         let (fx0, fw) = (self.ed_left() + 52.0 * sc, 280.0 * sc);
         let r = |x0: f32, y0: f32, x1: f32, y1: f32| FRect { x0, y0, x1, y1 };
@@ -445,6 +565,7 @@ impl App {
         for (h, label) in [
             (FindHit::ReplaceOne, "置換"),
             (FindHit::ReplaceAll, "すべて置換"),
+            (FindHit::InSelection, "選択内"),
         ] {
             let w = self.ui_width(label) + 16.0 * sc;
             v.push((h, r(x, y2, x + w, y2 + row_h)));
@@ -468,6 +589,7 @@ impl App {
             FindHit::Close => "\u{00d7}",
             FindHit::ReplaceOne => "置換",
             FindHit::ReplaceAll => "すべて置換",
+            FindHit::InSelection => "選択内",
             _ => "",
         }
     }
@@ -483,7 +605,8 @@ impl App {
     // ---- クリック ----
     /// 検索バー内のクリック。処理したら true。
     pub fn find_click(&mut self, x: f32, y: f32) -> bool {
-        if !self.find.open || y < self.g.top_px || y >= self.ed_top() {
+        let fy0 = self.g.top_px + self.banner_h();
+        if !self.find.open || y < fy0 || y >= self.ed_top() {
             return false;
         }
         let Some((hit, rect)) = self
@@ -531,6 +654,9 @@ impl App {
             FindHit::Close => self.close_find(),
             FindHit::ReplaceOne => self.replace_one(),
             FindHit::ReplaceAll => self.replace_all(),
+            FindHit::InSelection => {
+                self.find.in_selection = !self.find.in_selection;
+            }
         }
         self.invalidate();
         true
@@ -583,7 +709,10 @@ impl App {
         if matches!(self.find.focus, Focus::FontMain | Focus::FontJa) {
             return self.place_ime_font();
         }
-        if matches!(self.find.focus, Focus::FifQuery | Focus::FifInclude) {
+        if matches!(
+            self.find.focus,
+            Focus::FifQuery | Focus::FifReplace | Focus::FifInclude
+        ) {
             return self.place_ime_fif();
         }
         if self.find.focus == Focus::Palette {
@@ -601,6 +730,7 @@ impl App {
             | Focus::FontMain
             | Focus::FontJa
             | Focus::FifQuery
+            | Focus::FifReplace
             | Focus::FifInclude => return,
         };
         let Some((_, r)) = self.find_layout().into_iter().find(|(h, _)| *h == hit) else {
@@ -658,7 +788,7 @@ impl App {
                 br(p.muted),
             );
             let b_sel = rt.CreateSolidColorBrush(&rgb(p.sel, 0.5), None).unwrap();
-            let (top, bot) = (self.g.top_px, self.ed_top());
+            let (top, bot) = (self.g.top_px + self.banner_h(), self.ed_top());
             rt.FillRectangle(
                 &D2D_RECT_F {
                     left: self.ed_left(),
@@ -786,6 +916,7 @@ impl App {
                             FindHit::Case => self.find.case,
                             FindHit::Word => self.find.word,
                             FindHit::Regex => self.find.regex,
+                            FindHit::InSelection => self.find.in_selection,
                             _ => false,
                         };
                         if on {

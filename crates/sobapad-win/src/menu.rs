@@ -36,6 +36,13 @@ pub enum Cmd {
     Save,
     SaveAs,
     CloseTab,
+    ReopenClosed,
+    ReopenClosedAt(u8),
+    QuickOpen,
+    GotoLine,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
     Quit,
     Undo,
     Redo,
@@ -68,6 +75,12 @@ pub enum Cmd {
     MdLinkOpen,
     MdLinkCopy,
     MdView,
+    ToggleTail,
+    SplitRight,
+    SplitBottom,
+    SplitClose,
+    CompareFile,
+    CompareTab(u8),
     Shortcuts,
     ExplorerRegister,
     ExplorerUnregister,
@@ -88,6 +101,7 @@ pub enum Cmd {
     FindOpen,
     SelectNext,
     FindInFiles,
+    FindInTabs,
     History,
     /// 設定画面の選択肢(項目の番号, 選択肢の番号)
     SetOpt(u8, u16),
@@ -118,6 +132,10 @@ pub enum Cmd {
     Comment,
     IndentMore,
     IndentLess,
+    SetTabSize(u8),
+    ToggleInsertSpaces,
+    ConvertIndentSpaces,
+    ConvertIndentTabs,
     ToggleOutline,
     OutlineJump,
     /// 言語を手動で選ぶ(`Lang::MENU` の番号。範囲外は「テキスト」)
@@ -132,6 +150,14 @@ pub enum Cmd {
     FindReplace,
     FindNext,
     FindPrev,
+    BookmarkToggle,
+    BookmarkNext,
+    BookmarkPrev,
+    BookmarkClear,
+    BookmarkMatches,
+    BookmarkExtract,
+    BookmarkDelete,
+    BookmarkDeleteUnmarked,
 }
 
 pub enum Item {
@@ -520,6 +546,34 @@ impl App {
         }
     }
 
+    pub fn open_indent_menu(&mut self, x: f32) {
+        let y = self.client_height() - self.g.bot_px;
+        let d = self.doc();
+        let mut items = vec![
+            Item::Cmd {
+                label: "スペースでインデント".into(),
+                cmd: Cmd::ToggleInsertSpaces,
+                checked: d.insert_spaces,
+                enabled: true,
+            },
+            Item::Sep,
+        ];
+        for n in [2u8, 4, 8] {
+            items.push(Item::Cmd {
+                label: format!("タブ幅: {n}"),
+                cmd: Cmd::SetTabSize(n),
+                checked: d.tab_size == n,
+                enabled: true,
+            });
+        }
+        items.push(Item::Sep);
+        items.push(cmd("インデントをスペースに変換", Cmd::ConvertIndentSpaces));
+        items.push(cmd("インデントをタブに変換", Cmd::ConvertIndentTabs));
+        if let Some(c) = self.popup(x, y, items, true) {
+            self.exec(c);
+        }
+    }
+
     /// 「最近使ったファイル」(15 件まで)
     fn recent_menu(&self) -> Item {
         let mut v: Vec<Item> = self
@@ -799,6 +853,9 @@ impl App {
                         enabled: true,
                     },
                     cmd("コマンドパレット	Ctrl+Shift+P", Cmd::Palette),
+                    cmd("クイックオープン\tCtrl+P", Cmd::QuickOpen),
+                    cmd("指定行へ移動…\tCtrl+G", Cmd::GotoLine),
+                    cmd("閉じたタブを開く\tCtrl+Shift+T", Cmd::ReopenClosed),
                     cmd("見出し・関数へ移動	Ctrl+Shift+O", Cmd::OutlineJump),
                     cmd("サイドバー\tCtrl+B", Cmd::ToggleSidebar),
                     Item::Cmd {
@@ -812,6 +869,54 @@ impl App {
                     cmd("配色テーマ…\tCtrl+Shift+Y", Cmd::ToggleTheme),
                     cmd("フォント…", Cmd::FontPanel),
                     cmd("Markdown 閲覧ビュー\tCtrl+Shift+V", Cmd::MdView),
+                    Item::Cmd {
+                        label: "末尾追従 (tail) モード".into(),
+                        cmd: Cmd::ToggleTail,
+                        checked: self.doc().tail.is_some(),
+                        enabled: self.doc().path.is_some(),
+                    },
+                    Item::Sep,
+                    Item::Cmd {
+                        label: "左右に分割".into(),
+                        cmd: Cmd::SplitRight,
+                        checked: self.split.mode == crate::split::SplitMode::Right,
+                        enabled: true,
+                    },
+                    Item::Cmd {
+                        label: "上下に分割".into(),
+                        cmd: Cmd::SplitBottom,
+                        checked: self.split.mode == crate::split::SplitMode::Bottom,
+                        enabled: true,
+                    },
+                    Item::Cmd {
+                        label: "分割を解除".into(),
+                        cmd: Cmd::SplitClose,
+                        checked: false,
+                        enabled: self.split.mode != crate::split::SplitMode::Off,
+                    },
+                    cmd("別のファイルと差分比較…", Cmd::CompareFile),
+                    Item::Sub(
+                        "別のタブと差分比較".into(),
+                        if self.docs.len() <= 1 {
+                            vec![Item::Cmd {
+                                label: "(他のタブがありません)".into(),
+                                cmd: Cmd::Noop,
+                                checked: false,
+                                enabled: false,
+                            }]
+                        } else {
+                            self.docs
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, _)| *i != self.active)
+                                .take(20)
+                                .map(|(i, d)| {
+                                    cmd(&d.title().replace('&', "&&"), Cmd::CompareTab(i as u8))
+                                })
+                                .collect()
+                        },
+                    ),
+                    Item::Sep,
                     cmd("キーボードショートカット…", Cmd::Shortcuts),
                 ],
             ),
@@ -833,6 +938,34 @@ impl App {
 
     /// メニュー・ショートカット共通のコマンド実行
     pub fn exec(&mut self, c: Cmd) {
+        let mutates_text = matches!(
+            c,
+            Cmd::Undo
+                | Cmd::Redo
+                | Cmd::Cut
+                | Cmd::Paste
+                | Cmd::DupDown
+                | Cmd::DupUp
+                | Cmd::DelLine
+                | Cmd::MoveUp
+                | Cmd::MoveDown
+                | Cmd::Join
+                | Cmd::SortAsc
+                | Cmd::SortDesc
+                | Cmd::Reverse
+                | Cmd::Unique
+                | Cmd::RemoveBlank
+                | Cmd::TrimTrailing
+                | Cmd::Upper
+                | Cmd::Lower
+                | Cmd::Conv(_)
+                | Cmd::Comment
+                | Cmd::IndentMore
+                | Cmd::IndentLess
+        );
+        if mutates_text && self.reject_if_readonly() {
+            return;
+        }
         match c {
             Cmd::New => self.new_tab(),
             Cmd::Open => self.open_dialog(),
@@ -845,6 +978,13 @@ impl App {
             Cmd::CloseTab => {
                 self.close_tab(self.active);
             }
+            Cmd::ReopenClosed => self.reopen_closed_tab(None),
+            Cmd::ReopenClosedAt(i) => self.reopen_closed_tab(Some(i as usize)),
+            Cmd::QuickOpen => self.open_quick_open(),
+            Cmd::GotoLine => self.open_goto_line(),
+            Cmd::ZoomIn => self.zoom_by(1.0),
+            Cmd::ZoomOut => self.zoom_by(-1.0),
+            Cmd::ZoomReset => self.zoom_reset(),
             // 確認付きの終了処理(WM_CLOSE)へ回す
             Cmd::Quit => unsafe {
                 let _ = PostMessageW(
@@ -873,6 +1013,14 @@ impl App {
             Cmd::FindReplace => self.open_find(true),
             Cmd::FindNext => self.find_or_open(true),
             Cmd::FindPrev => self.find_or_open(false),
+            Cmd::BookmarkToggle => self.toggle_bookmark(),
+            Cmd::BookmarkNext => self.jump_bookmark(true),
+            Cmd::BookmarkPrev => self.jump_bookmark(false),
+            Cmd::BookmarkClear => self.clear_bookmarks(),
+            Cmd::BookmarkMatches => self.bookmark_search_matches(),
+            Cmd::BookmarkExtract => self.extract_bookmarked_to_tab(),
+            Cmd::BookmarkDelete => self.delete_bookmarked_lines(true),
+            Cmd::BookmarkDeleteUnmarked => self.delete_bookmarked_lines(false),
             Cmd::Fold => self.doc_mut().fold_caret(),
             Cmd::Unfold => self.doc_mut().unfold_caret(),
             Cmd::FoldAll => self.doc_mut().fold_all(),
@@ -943,6 +1091,7 @@ impl App {
                 }
             }
             Cmd::FindInFiles => self.open_fif(),
+            Cmd::FindInTabs => self.open_fif_tabs(),
             Cmd::Noop => {}
             Cmd::ToggleTop => self.set_look(Some(!self.settings.always_on_top), None),
             Cmd::SetOpacity(p) => self.set_look(None, Some(p)),
@@ -1038,6 +1187,32 @@ impl App {
             Cmd::TabGo(i) => self.switch(i as usize),
             Cmd::Shortcuts => self.open_shortcuts(),
             Cmd::MdView => self.toggle_md_view(),
+            Cmd::ToggleTail => self.toggle_tail(),
+            Cmd::SplitRight => self.set_split(crate::split::SplitMode::Right),
+            Cmd::SplitBottom => self.set_split(crate::split::SplitMode::Bottom),
+            Cmd::SplitClose => self.set_split(crate::split::SplitMode::Off),
+            Cmd::CompareFile => self.compare_with_file(),
+            Cmd::CompareTab(i) => self.compare_with_tab(i as usize),
+            Cmd::SetTabSize(n) => {
+                self.doc_mut().tab_size = n.clamp(1, 16);
+                self.rows_cache.replace(Default::default());
+            }
+            Cmd::ToggleInsertSpaces => {
+                let d = self.doc_mut();
+                d.insert_spaces = !d.insert_spaces;
+            }
+            Cmd::ConvertIndentSpaces => {
+                if !self.reject_if_readonly() {
+                    self.doc_mut().convert_indent(true);
+                    self.flash("インデントをスペースに変換しました");
+                }
+            }
+            Cmd::ConvertIndentTabs => {
+                if !self.reject_if_readonly() {
+                    self.doc_mut().convert_indent(false);
+                    self.flash("インデントをタブに変換しました");
+                }
+            }
             Cmd::About => crate::dialogs::info(
                 self.hwnd,
                 "SobaPad について",
@@ -1064,6 +1239,10 @@ impl App {
 
     /// 指定したエンコーディングでファイルを読み直す(未保存の変更があれば確認)
     fn reopen_as(&mut self, enc: &str) {
+        self.reopen_as_str(enc);
+    }
+
+    pub(crate) fn reopen_as_str(&mut self, enc: &str) {
         let Some(path) = self.doc().path.clone() else {
             return;
         };
@@ -1073,7 +1252,10 @@ impl App {
             return;
         }
         match Doc::open(&path, Some(enc)) {
-            Ok(d) => self.docs[self.active] = d,
+            Ok(d) => {
+                self.docs[self.active] = d;
+                self.reveal();
+            }
             Err(e) => dialogs::error(self.hwnd, &format!("開き直せませんでした: {e}")),
         }
     }

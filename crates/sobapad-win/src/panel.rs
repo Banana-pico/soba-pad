@@ -62,17 +62,17 @@ impl App {
         }
     }
 
-    /// エディタ領域の右端(アウトラインを開いていればその左)
+    /// エディタ領域の右端(アウトライン・左右分割を開いていればその左)
     pub fn ed_right(&self) -> f32 {
-        self.client_width() - self.panel_w()
+        self.client_width() - self.panel_w() - self.split_right_w()
     }
 
     fn panel_rect(&self) -> R {
         R {
-            x0: self.ed_right(),
+            x0: self.client_width() - self.panel_w(),
             y0: self.g.top_px,
             x1: self.client_width(),
-            y1: self.work_bottom(),
+            y1: self.client_height() - self.g.bot_px - self.fif_h(),
         }
     }
 

@@ -22,9 +22,18 @@ pub struct Item {
     pub cmd: Cmd,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum PalMode {
+    #[default]
+    Commands,
+    QuickOpen,
+    GotoLine,
+}
+
 #[derive(Default)]
 pub struct Palette {
     pub open: bool,
+    pub mode: PalMode,
     pub field: Field,
     items: Vec<Item>,
     /// 絞り込み後の items の添字(良い順)
@@ -50,6 +59,18 @@ fn all_items() -> Vec<Item> {
     add("ファイル", "名前を付けて保存…", "Ctrl+Shift+S", Cmd::SaveAs);
     add("ファイル", "保存履歴…", "", Cmd::History);
     add("ファイル", "タブを閉じる", "Ctrl+W", Cmd::CloseTab);
+    add(
+        "ファイル",
+        "閉じたタブを開く",
+        "Ctrl+Shift+T",
+        Cmd::ReopenClosed,
+    );
+    add(
+        "ファイル",
+        "クイックオープン (タブ・履歴)",
+        "Ctrl+P",
+        Cmd::QuickOpen,
+    );
     add("ファイル", "終了", "", Cmd::Quit);
     for (title, detail, cmd) in [
         ("元に戻す", "Ctrl+Z", Cmd::Undo),
@@ -75,6 +96,16 @@ fn all_items() -> Vec<Item> {
         ("コメントの切り替え", "Ctrl+/", Cmd::Comment),
         ("インデントを増やす", "Ctrl+]", Cmd::IndentMore),
         ("インデントを減らす", "Ctrl+[", Cmd::IndentLess),
+        ("インデントをスペースに変換", "", Cmd::ConvertIndentSpaces),
+        ("インデントをタブに変換", "", Cmd::ConvertIndentTabs),
+        (
+            "スペース/タブのインデントを切り替え",
+            "",
+            Cmd::ToggleInsertSpaces,
+        ),
+        ("タブ幅を 2 にする", "", Cmd::SetTabSize(2)),
+        ("タブ幅を 4 にする", "", Cmd::SetTabSize(4)),
+        ("タブ幅を 8 にする", "", Cmd::SetTabSize(8)),
         ("次の同じ語も選択に追加", "Ctrl+D", Cmd::SelectNext),
         ("同じ語をすべて選択", "Ctrl+Shift+L", Cmd::SelectMatches),
         ("上にカーソルを追加", "Ctrl+Alt+\u{2191}", Cmd::CursorAbove),
@@ -99,6 +130,59 @@ fn all_items() -> Vec<Item> {
         "Ctrl+Shift+F",
         Cmd::FindInFiles,
     );
+    add("検索", "開いている全タブを検索・置換…", "", Cmd::FindInTabs);
+    add("移動", "指定行へ移動…", "Ctrl+G", Cmd::GotoLine);
+    add(
+        "ブックマーク",
+        "現在行のブックマークを切り替え",
+        "Ctrl+F2",
+        Cmd::BookmarkToggle,
+    );
+    add(
+        "ブックマーク",
+        "次のブックマークへ移動",
+        "F2",
+        Cmd::BookmarkNext,
+    );
+    add(
+        "ブックマーク",
+        "前のブックマークへ移動",
+        "Shift+F2",
+        Cmd::BookmarkPrev,
+    );
+    add(
+        "ブックマーク",
+        "ブックマークをすべて解除",
+        "",
+        Cmd::BookmarkClear,
+    );
+    add(
+        "ブックマーク",
+        "検索に一致する行をすべてブックマーク",
+        "",
+        Cmd::BookmarkMatches,
+    );
+    add(
+        "ブックマーク",
+        "ブックマーク行を新しいタブへ抽出",
+        "",
+        Cmd::BookmarkExtract,
+    );
+    add(
+        "ブックマーク",
+        "ブックマーク行を削除",
+        "",
+        Cmd::BookmarkDelete,
+    );
+    add(
+        "ブックマーク",
+        "ブックマーク以外の行を削除",
+        "",
+        Cmd::BookmarkDeleteUnmarked,
+    );
+    add("表示", "拡大 (フォントサイズ +1)", "Ctrl++", Cmd::ZoomIn);
+    add("表示", "縮小 (フォントサイズ -1)", "Ctrl+-", Cmd::ZoomOut);
+    add("表示", "ズームをリセット", "Ctrl+0", Cmd::ZoomReset);
     add("表示", "折り返さない", "", Cmd::SetWrap("off"));
     add("表示", "ウィンドウ幅で折り返す", "", Cmd::SetWrap("window"));
     add("表示", "指定桁で折り返す", "", Cmd::SetWrap("column"));
@@ -110,6 +194,21 @@ fn all_items() -> Vec<Item> {
         "Markdown の編集ビューと閲覧ビューを切り替え",
         "Ctrl+Shift+V",
         Cmd::MdView,
+    );
+    add(
+        "表示",
+        "末尾追従 (tail) モードの切り替え",
+        "",
+        Cmd::ToggleTail,
+    );
+    add("表示", "画面を左右に分割", "", Cmd::SplitRight);
+    add("表示", "画面を上下に分割", "", Cmd::SplitBottom);
+    add("表示", "画面の分割を解除", "", Cmd::SplitClose);
+    add(
+        "ファイル",
+        "別のファイルと差分比較 (Diff)…",
+        "",
+        Cmd::CompareFile,
     );
     add("ヘルプ", "SobaPad について", "", Cmd::About);
     add("設定", "保存履歴をすべて削除", "", Cmd::ClearHistory);
@@ -246,6 +345,7 @@ struct Box4 {
 impl App {
     pub fn open_palette(&mut self) {
         self.palette.open = true;
+        self.palette.mode = PalMode::Commands;
         self.palette.items = all_items();
         // ショートカットを変えたコマンドは、今のキーを表示する
         for it in &mut self.palette.items {
@@ -253,6 +353,71 @@ impl App {
                 it.detail = k;
             }
         }
+        self.palette.field = Field::default();
+        self.palette.sel = 0;
+        self.palette.scroll = 0;
+        self.find.focus = Focus::Palette;
+        self.refilter_palette();
+        self.invalidate();
+    }
+
+    /// クイックオープン(Ctrl+P): 開いているタブ・閉じたタブ・最近使ったファイルをあいまい検索
+    pub fn open_quick_open(&mut self) {
+        self.palette.open = true;
+        self.palette.mode = PalMode::QuickOpen;
+        let mut items = Vec::new();
+        for (i, d) in self.docs.iter().enumerate() {
+            let detail = d
+                .path
+                .as_deref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "未保存".into());
+            items.push(Item {
+                kind: "タブ",
+                title: d.title(),
+                detail,
+                cmd: Cmd::TabGo(i as u16),
+            });
+        }
+        for (i, t) in self.closed.recent_iter().enumerate() {
+            let detail = t
+                .path
+                .as_deref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "未保存".into());
+            items.push(Item {
+                kind: "閉じた",
+                title: t.title.clone(),
+                detail,
+                cmd: Cmd::ReopenClosedAt(i as u8),
+            });
+        }
+        for (i, p) in self.recent.iter().enumerate() {
+            let name = std::path::Path::new(p)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| p.clone());
+            items.push(Item {
+                kind: "履歴",
+                title: name,
+                detail: p.clone(),
+                cmd: Cmd::OpenRecent(i as u8),
+            });
+        }
+        self.palette.items = items;
+        self.palette.field = Field::default();
+        self.palette.sel = 0;
+        self.palette.scroll = 0;
+        self.find.focus = Focus::Palette;
+        self.refilter_palette();
+        self.invalidate();
+    }
+
+    /// 指定行へ移動(Ctrl+G)
+    pub fn open_goto_line(&mut self) {
+        self.palette.open = true;
+        self.palette.mode = PalMode::GotoLine;
+        self.palette.items.clear();
         self.palette.field = Field::default();
         self.palette.sel = 0;
         self.palette.scroll = 0;
@@ -271,12 +436,44 @@ impl App {
 
     pub fn refilter_palette(&mut self) {
         let q = self.palette.field.text.clone();
+        if self.palette.mode == PalMode::GotoLine {
+            let total = self.doc().line_count();
+            self.palette.items.clear();
+            self.palette.shown.clear();
+            if let Some((line, col)) = crate::closed::parse_goto(&q, total) {
+                self.palette.items.push(Item {
+                    kind: "移動",
+                    title: format!("行 {}, 桁 {} へ移動", line + 1, col + 1),
+                    detail: format!("全 {total} 行"),
+                    cmd: Cmd::Noop,
+                });
+                self.palette.shown.push(0);
+            } else {
+                self.palette.items.push(Item {
+                    kind: "移動",
+                    title: format!("1〜{total} の行番号を入力 (例: 42 または 42:10)"),
+                    detail: String::new(),
+                    cmd: Cmd::Noop,
+                });
+                self.palette.shown.push(0);
+            }
+            self.palette.sel = 0;
+            self.palette.scroll = 0;
+            return;
+        }
         let mut scored: Vec<(usize, f32)> = self
             .palette
             .items
             .iter()
             .enumerate()
-            .filter_map(|(i, it)| score(&q, &format!("{} {}", it.title, it.kind)).map(|s| (i, s)))
+            .filter_map(|(i, it)| {
+                let hay = if self.palette.mode == PalMode::QuickOpen {
+                    format!("{} {} {}", it.title, it.detail, it.kind)
+                } else {
+                    format!("{} {}", it.title, it.kind)
+                };
+                score(&q, &hay).map(|s| (i, s))
+            })
             .collect();
         scored.sort_by(|a, b| b.1.total_cmp(&a.1));
         self.palette.shown = scored.into_iter().take(60).map(|(i, _)| i).collect();
@@ -285,6 +482,15 @@ impl App {
     }
 
     pub fn palette_run(&mut self) {
+        if self.palette.mode == PalMode::GotoLine {
+            let total = self.doc().line_count();
+            let parsed = crate::closed::parse_goto(&self.palette.field.text, total);
+            self.close_palette();
+            if let Some((line, col)) = parsed {
+                self.goto_line_col(line, col);
+            }
+            return;
+        }
         let cmd = self
             .palette
             .shown
@@ -457,7 +663,12 @@ impl App {
             let yc = (fy0 + fy1) / 2.0;
             let tx = b.x0 + 14.0 * sc;
             if text.is_empty() {
-                self.ui_text(rt, "コマンドを検索", tx, yc, &b_muted);
+                let placeholder = match self.palette.mode {
+                    PalMode::Commands => "コマンドを検索",
+                    PalMode::QuickOpen => "タブ・最近使ったファイルを検索",
+                    PalMode::GotoLine => "行番号 (または 行:桁) を入力",
+                };
+                self.ui_text(rt, placeholder, tx, yc, &b_muted);
             } else {
                 self.ui_text(rt, &text, tx, yc, &b_text);
             }

@@ -2,6 +2,9 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod banner;
+mod bookmark;
+mod closed;
 mod complete;
 mod ctxmenu;
 mod detach;
@@ -37,6 +40,7 @@ mod shortcut_ui;
 mod sidebar;
 mod single;
 mod sniff;
+mod split;
 mod stats;
 mod statusbar;
 mod syntax;
@@ -200,7 +204,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 if a.shortcut_click(x as f32, y as f32) {
                     return;
                 }
-                if a.hist_click(x as f32, y as f32) {
+                if a.hist_click(x as f32, y as f32) || a.compare_click(x as f32, y as f32) {
                     return;
                 }
                 if a.theme_click(x as f32, y as f32) || a.font_click(x as f32, y as f32) {
@@ -253,6 +257,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 {
                     return;
                 }
+                if a.split_click(x as f32, y as f32) {
+                    return;
+                }
+                if a.banner_click(x as f32, y as f32) {
+                    return;
+                }
                 if a.find_click(x as f32, y as f32) {
                     return;
                 }
@@ -302,7 +312,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 a.mouse = (x as f32, y as f32);
                 a.theme_hover(x as f32, y as f32);
                 a.font_move(x as f32, y as f32);
-                a.vbar_move(y as f32);
+                a.vbar_move(x as f32, y as f32);
                 a.tab_drag_move(x as f32, y as f32);
                 let h = a.hover_at(x as f32, y as f32);
                 if h != a.hover {
@@ -388,8 +398,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }
         WM_MOUSEWHEEL => {
             let d = ((wp.0 >> 16) & 0xFFFF) as i16 as i32 / 120;
+            let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             with(|a| {
-                if !a.shortcut_wheel(-(d as isize) * 3)
+                if ctrl {
+                    a.zoom_by(d as f32);
+                } else if !a.compare_wheel(-(d as isize) * 3)
+                    && !a.shortcut_wheel(-(d as isize) * 3)
                     && !a.theme_wheel(-(d as isize) * 3)
                     && !a.font_wheel(-(d as isize) * 3)
                     && !a.fif_wheel(-(d as isize) * 3)
@@ -399,9 +414,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     && !a.palette_wheel(-(d as isize) * 3)
                     && !a.sidebar_wheel(-(d as isize) * 3)
                     && !a.outline_wheel(-(d as isize) * 3)
+                    && !a.split_wheel(-(d as isize) * 3)
                     && !a.md_wheel(-(d as isize) * 3)
                 {
-                    a.scroll_by(-(d as isize) * 3);
+                    if shift {
+                        a.hscroll_by(-(d as isize) * 6);
+                    } else {
+                        a.scroll_by(-(d as isize) * 3);
+                    }
                 }
             });
             LRESULT(0)
@@ -479,6 +499,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 if wp.0 == 1 {
                     a.session_tick();
                     a.auto_language_tick();
+                    a.tail_tick();
                 } else if wp.0 == 4 {
                     a.outline_tick();
                 } else if wp.0 == 8 {

@@ -30,6 +30,7 @@ pub enum Hover {
     Tab(usize),
     TabClose(usize),
     Status(StatusHit),
+    Banner(crate::banner::BannerHit),
     Find(FindHit),
     /// アウトラインの行(絞り込み後の一覧での位置)・閉じるボタン・絞り込み欄
     Outline(usize),
@@ -106,7 +107,7 @@ impl App {
             }
             return Hover::None;
         }
-        if self.vbar_has(x, y) || self.panel_bar_at(x, y).is_some() {
+        if self.vbar_has(x, y) || self.hbar_has(x, y) || self.panel_bar_at(x, y).is_some() {
             return Hover::VBar;
         }
         if let Some(h) = self.fif_hover(x, y) {
@@ -117,6 +118,9 @@ impl App {
         }
         if let Some(h) = self.outline_hover(x, y) {
             return h;
+        }
+        if let Some(b) = self.banner_hover(x, y) {
+            return Hover::Banner(b);
         }
         if self.find.open && y < self.ed_top() {
             return self.find_hit_at(x, y).map(Hover::Find).unwrap_or_default();
@@ -158,7 +162,7 @@ impl App {
             | Hover::SbPick
             | Hover::SbRow(_) => CursorKind::Hand,
             Hover::OutlineField | Hover::FifField => CursorKind::IBeam,
-            Hover::Fif(_) | Hover::FifButton => CursorKind::Hand,
+            Hover::Fif(_) | Hover::FifButton | Hover::Banner(_) => CursorKind::Hand,
             Hover::Status(k) if k.is_active() => CursorKind::Hand,
             Hover::Status(_) => CursorKind::Arrow,
             Hover::Find(Query | Replace) => CursorKind::IBeam,
@@ -256,6 +260,8 @@ impl App {
                 StatusHit::Outline => "アウトライン(見出し・関数の一覧)の表示切り替え。Ctrl+Shift+O で見出し・関数へ移動",
                 StatusHit::Settings => "設定 (Ctrl+,)",
                 StatusHit::MdView => "Markdown の編集ビューと閲覧ビューを切り替え (Ctrl+Shift+V)",
+                StatusHit::Tail => "末尾追従(tail)モード中(クリックで解除)",
+                StatusHit::Indent => "インデント設定(タブ幅・スペース/タブの切り替え・一括変換)",
                 StatusHit::More => "幅が足りず隠れている項目",
                 StatusHit::Lang => "言語(クリックで手動切り替え)",
                 StatusHit::Encoding | StatusHit::Eol => return None,

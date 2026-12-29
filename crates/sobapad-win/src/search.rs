@@ -1,8 +1,48 @@
-//! 文書内の検索・置換(ウィンドウ非依存)。ロープを行ごとに調べるので、巨大な文書でも本文全体を複製しない。
-//! 照合は 1 行の範囲内(改行をまたぐパターンは扱わない)。
+//! 文書内の検索・置換(ウィンドウ非依存)。
+//! 通常の行内パターンはロープを行ごとに調べるため巨大文書でも本文全体を複製しない。
+//! 改行をまたぐパターン(\n 等を含む正規表現)は安全上限内で本文全体に対して照合する。
 
 use regex::{NoExpand, Regex, RegexBuilder};
 use ropey::Rope;
+
+/// 改行またぎ検索を許可する最大文字数(約 20MB)
+const MULTILINE_MAX_CHARS: usize = 20_000_000;
+
+/// 改行をまたぐ可能性のある検索パターンか
+pub fn is_multiline(query: &str, use_regex: bool) -> bool {
+    if query.contains('\n') || query.contains('\r') {
+        return true;
+    }
+    use_regex
+        && (query.contains("\\n")
+            || query.contains("\\r")
+            || query.contains("\\s")
+            || query.contains("(?s)"))
+}
+
+/// 置換文字列中のエスケープ(\n, \t, \\)を展開する(正規表現モード用)
+pub fn unescape_replace(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => {}
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
 
 /// 検索パターンを作る。通常検索は文字列として扱い、単語単位なら `\b` で囲む。
 /// 空文字列に一致するパターン(`a*` など)は、置換が暴走するので受け付けない。
@@ -25,6 +65,7 @@ pub fn build(
     }
     let re = RegexBuilder::new(&pat)
         .case_insensitive(!case_sensitive)
+        .multi_line(true)
         .build()
         .map_err(|e| e.to_string())?;
     if re.is_match("") {
@@ -132,6 +173,97 @@ pub fn count(rope: &Rope, re: &Regex, limit: usize) -> usize {
     n
 }
 
+/// 改行をまたぐ検索(本文全体に対して照合)。安全上限を超える文書では None。
+pub fn find_next_multiline(
+    rope: &Rope,
+    re: &Regex,
+    pos: usize,
+    forward: bool,
+) -> Option<(usize, usize)> {
+    if rope.len_chars() > MULTILINE_MAX_CHARS {
+        return None;
+    }
+    let text = rope.to_string();
+    let pos_char = pos.min(rope.len_chars());
+    let pos_byte = rope.char_to_byte(pos_char);
+    let matches: Vec<(usize, usize)> = all_matches(re, &text);
+    if matches.is_empty() {
+        return None;
+    }
+    let found = if forward {
+        matches
+            .iter()
+            .find(|(a, _)| *a >= pos_byte)
+            .or_else(|| matches.first())
+            .copied()
+    } else {
+        matches
+            .iter()
+            .rfind(|(_, b)| *b <= pos_byte)
+            .or_else(|| matches.last())
+            .copied()
+    }?;
+    Some((rope.byte_to_char(found.0), rope.byte_to_char(found.1)))
+}
+
+/// 改行をまたぐ一致の総数
+pub fn count_multiline(rope: &Rope, re: &Regex, limit: usize) -> usize {
+    if rope.len_chars() > MULTILINE_MAX_CHARS {
+        return 0;
+    }
+    let text = rope.to_string();
+    re.find_iter(&text)
+        .filter(|m| m.start() != m.end())
+        .take(limit)
+        .count()
+}
+
+/// 指定範囲(文字位置 `start..end`)内をすべて置換する(改行またぎ対応)。
+/// 変更があれば (start, end, 置換後文字列, 置換数) を返す。
+pub fn replace_in_range(
+    rope: &Rope,
+    re: &Regex,
+    repl: &str,
+    literal: bool,
+    start: usize,
+    end: usize,
+) -> Option<(usize, usize, String, usize)> {
+    let len = rope.len_chars();
+    let (a, b) = (start.min(len), end.min(len));
+    if a >= b {
+        return None;
+    }
+    let slice = rope.slice(a..b).to_string();
+    let k = all_matches(re, &slice).len();
+    if k == 0 {
+        return None;
+    }
+    let expanded = if literal {
+        String::new()
+    } else {
+        unescape_replace(repl)
+    };
+    let new = if literal {
+        re.replace_all(&slice, NoExpand(repl)).into_owned()
+    } else {
+        re.replace_all(&slice, expanded.as_str()).into_owned()
+    };
+    Some((a, b, new, k))
+}
+
+/// 改行またぎ対応のすべて置換。安全上限内なら本文全体を対象にする。
+pub fn replace_all_multiline(
+    rope: &Rope,
+    re: &Regex,
+    repl: &str,
+    literal: bool,
+) -> Option<(usize, usize, String, usize)> {
+    if rope.len_chars() > MULTILINE_MAX_CHARS {
+        return None;
+    }
+    replace_in_range(rope, re, repl, literal, 0, rope.len_chars())
+}
+
 /// すべて置換する。変更のあった範囲 (開始, 終了, 新しい本文) と置換数を返す。一致がなければ None。
 /// `literal` なら置換文字列の `$1` などを展開しない(通常検索)。
 pub fn replace_all(
@@ -140,6 +272,11 @@ pub fn replace_all(
     repl: &str,
     literal: bool,
 ) -> Option<(usize, usize, String, usize)> {
+    let expanded = if literal {
+        String::new()
+    } else {
+        unescape_replace(repl)
+    };
     let mut changed: Vec<(usize, String)> = Vec::new();
     let mut total = 0;
     for line in 0..rope.len_lines() {
@@ -152,7 +289,7 @@ pub fn replace_all(
         let new = if literal {
             re.replace_all(&text, NoExpand(repl)).into_owned()
         } else {
-            re.replace_all(&text, repl).into_owned()
+            re.replace_all(&text, expanded.as_str()).into_owned()
         };
         changed.push((line, new));
     }
@@ -251,5 +388,26 @@ mod tests {
         assert_eq!(replace_all(&r, &re, "$2=$1", false).unwrap().2, "1=x\n");
         let plain = build("x", true, false, false).unwrap();
         assert_eq!(replace_all(&r, &plain, "$1", true).unwrap().2, "$1=1\n");
+    }
+
+    #[test]
+    fn multiline_search_and_escape_replace_work() {
+        let r = rope("a\nb\nc\n");
+        let re = build(r"a\nb", true, false, true).unwrap();
+        assert!(is_multiline(r"a\nb", true));
+        assert_eq!(find_next_multiline(&r, &re, 0, true), Some((0, 3)));
+        assert_eq!(count_multiline(&r, &re, 100), 1);
+        let (s, e, out, n) = replace_all_multiline(&r, &re, r"X\tY\nZ", false).unwrap();
+        assert_eq!((s, e, n), (0, 6, 1));
+        assert_eq!(out, "X\tY\nZ\nc\n");
+    }
+
+    #[test]
+    fn replace_in_range_only_changes_selection() {
+        let r = rope("foo foo foo\n");
+        let re = build("foo", true, false, false).unwrap();
+        let (s, e, out, n) = replace_in_range(&r, &re, "BAR", true, 4, 11).unwrap();
+        assert_eq!((s, e, n), (4, 11, 2));
+        assert_eq!(out, "BAR BAR");
     }
 }

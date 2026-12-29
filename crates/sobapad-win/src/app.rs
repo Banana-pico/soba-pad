@@ -41,6 +41,8 @@ pub struct App {
     pub dragging: bool,
     /// WM_CHAR のサロゲート前半
     pub high: Option<u16>,
+    /// UI(パレット・検索欄等)で Enter を処理した直後の WM_CHAR(13) を無視する
+    pub skip_next_cr: bool,
     pub dark: bool,
     /// 読み込んだテーマ(組み込み + ユーザー)と、専用パレット(ライト/ダーク以外のテーマのとき)
     pub themes: Vec<crate::theme::ThemeDef>,
@@ -88,10 +90,14 @@ pub struct App {
     /// 支援技術へ最後に通知した (タブ, カーソル, 選択の起点)
     pub uia_last: Option<(u32, usize, usize)>,
     pub hist: HistoryUi,
+    pub split: crate::split::SplitState,
+    pub compare: crate::split::CompareUi,
     /// 空白・タブ・改行の可視化(現行は既定でオン)
     pub show_marks: bool,
     /// 最近使ったファイル(新しい順。現行版と同じ recent.json)
     pub recent: Vec<String>,
+    /// 閉じたタブの履歴(Ctrl+Shift+T)
+    pub closed: crate::closed::ClosedStack,
     pub palette: Palette,
     pub sess: SessionState,
     /// 設定(settings.json)と、その置き場
@@ -128,6 +134,10 @@ pub enum StatusHit {
     More,
     /// Markdown の編集ビュー/閲覧ビューの切り替え
     MdView,
+    /// 末尾追従(tail)モードの表示・解除
+    Tail,
+    /// インデント(スペース/タブ・タブ幅)
+    Indent,
 }
 
 impl StatusHit {
@@ -148,6 +158,8 @@ impl StatusHit {
                 | StatusHit::Settings
                 | StatusHit::More
                 | StatusHit::MdView
+                | StatusHit::Tail
+                | StatusHit::Indent
                 | StatusHit::Assist
                 | StatusHit::Font
         )
@@ -179,6 +191,7 @@ impl App {
             comp_cur: 0,
             dragging: false,
             high: None,
+            skip_next_cr: false,
             dark,
             custom_pal,
             assist: None,
@@ -211,8 +224,11 @@ impl App {
             vbar: Default::default(),
             uia_last: None,
             hist: HistoryUi::default(),
+            split: Default::default(),
+            compare: Default::default(),
             show_marks: true,
             recent,
+            closed: Default::default(),
             palette: Palette::default(),
             sess: SessionState::default(),
             settings,
@@ -290,6 +306,8 @@ impl App {
             StatusHit::Settings => self.open_settings(),
             StatusHit::More => self.open_more_menu(x0),
             StatusHit::MdView => self.toggle_md_view(),
+            StatusHit::Tail => self.toggle_tail(),
+            StatusHit::Indent => self.open_indent_menu(x0),
         }
     }
 
@@ -319,6 +337,69 @@ impl App {
         self.switch(self.docs.len() - 1);
     }
 
+    /// 閉じたタブを復元する(直近または指定番号)
+    pub fn reopen_closed_tab(&mut self, rev_idx: Option<usize>) {
+        let popped = match rev_idx {
+            Some(i) => self.closed.take_rev(i),
+            None => self.closed.pop(),
+        };
+        let Some(tab) = popped else {
+            self.flash("復元できる閉じたタブがありません");
+            return;
+        };
+        let d = tab.into_doc();
+        let replace = self.docs.len() == 1
+            && self.docs[0].path.is_none()
+            && !self.docs[0].dirty
+            && self.docs[0].len_chars() == 0;
+        if replace {
+            self.docs[0] = d;
+            self.switch(0);
+        } else {
+            self.docs.push(d);
+            self.switch(self.docs.len() - 1);
+        }
+    }
+
+    /// 指定の行・桁(0 始まり)へカーソルを移動する
+    pub fn goto_line_col(&mut self, line: usize, col: usize) {
+        let d = self.doc_mut();
+        let pos = d.lc_to_pos(line, col);
+        d.unfold_containing(line);
+        d.move_to(pos, false);
+        self.reveal();
+    }
+
+    /// フォントサイズを増減する(Ctrl+ホイール / Ctrl++ / Ctrl+-)
+    pub fn zoom_by(&mut self, delta: f32) {
+        let next = (self.settings.font_size + delta).clamp(8.0, 48.0);
+        if (next - self.settings.font_size).abs() > 1e-3 {
+            self.settings.font_size = next;
+            self.settings_changed();
+            self.flash(&format!("フォントサイズ: {:.0}pt", self.settings.font_size));
+        }
+    }
+
+    /// フォントサイズを既定(14pt)に戻す(Ctrl+0)
+    pub fn zoom_reset(&mut self) {
+        let def = Settings::default().font_size;
+        if (self.settings.font_size - def).abs() > 1e-3 {
+            self.settings.font_size = def;
+            self.settings_changed();
+        }
+        self.flash(&format!("フォントサイズ: {:.0}pt", self.settings.font_size));
+    }
+
+    /// 横スクロール(折り返しオフ時)
+    pub fn hscroll_by(&mut self, delta_cols: isize) {
+        if self.settings.wrap_mode != "off" {
+            return;
+        }
+        let d = self.doc_mut();
+        d.left = (d.left as isize + delta_cols).max(0) as usize;
+        self.invalidate();
+    }
+
     /// タブを閉じる。未保存なら確認し、キャンセルされたら false。最後の 1 つを閉じたら空の文書に置き換える。
     pub fn close_tab(&mut self, i: usize) -> bool {
         if i >= self.docs.len() {
@@ -336,6 +417,7 @@ impl App {
                 Answer::Discard => {}
             }
         }
+        self.closed.push(&self.docs[i]);
         self.docs.remove(i);
         if self.docs.is_empty() {
             self.docs.push(new_doc(&self.settings));
@@ -393,7 +475,12 @@ impl App {
             return;
         }
         match Doc::open(&clean, None) {
-            Ok(d) => {
+            Ok(mut d) => {
+                d.apply_indent_settings(
+                    self.settings.tab_size,
+                    self.settings.insert_spaces,
+                    self.settings.auto_indent_detect,
+                );
                 // 何も入力していない無題の 1 枚目だけなら、置き換える
                 let replace = self.docs.len() == 1
                     && self.docs[0].path.is_none()
@@ -490,6 +577,9 @@ impl App {
     pub fn check_external(&mut self) {
         let mut changed = false;
         for i in 0..self.docs.len() {
+            if self.docs[i].tail.is_some() {
+                continue; // 末尾追従中は tail_tick 側で差分取り込みを行うため、ここで全読込しない
+            }
             let Some(path) = self.docs[i].path.clone() else {
                 continue;
             };
@@ -593,8 +683,14 @@ impl App {
 
     // ---- 入力 ----
     pub fn char_input(&mut self, c: u16) {
+        if c == 13 && self.skip_next_cr {
+            self.skip_next_cr = false;
+            return;
+        }
+        self.skip_next_cr = false;
         // モーダルな画面が開いている間は、文字を本文へ入れない
         if self.hist.open
+            || self.compare.open
             || (self.sui.open && !matches!(self.find.focus, Focus::FontMain | Focus::FontJa))
             || self.scut.open
             || self.md_active()
@@ -609,7 +705,13 @@ impl App {
             self.high.take().map(|h| String::from_utf16_lossy(&[h, c]))
         } else if c == 13 {
             Some("\n".to_string())
-        } else if c == 9 || c >= 32 {
+        } else if c == 9 {
+            if self.find.focus == Focus::Editor {
+                // Tab キーは key_down 側で処理する(スペース挿入・複数行インデント対応)
+                return;
+            }
+            Some("\t".to_string())
+        } else if c >= 32 {
             char::from_u32(c as u32).map(|ch| ch.to_string())
         } else {
             None
@@ -639,6 +741,10 @@ impl App {
             self.hist_key(vk);
             return;
         }
+        if self.compare.open {
+            self.compare_key(vk);
+            return;
+        }
         // 設定画面はモーダル: Esc で閉じ、ほかのキーは受け付けない
         if self.sui.open {
             // 重ねて開いたフォントパネルの検索欄への入力
@@ -664,6 +770,9 @@ impl App {
         // 検索バーの入力欄にフォーカスがあるときは、欄が処理しなかった一部の全体操作だけを通す
         if self.find.focus != Focus::Editor {
             if self.find_key(vk) {
+                if VIRTUAL_KEY(vk) == VK_RETURN {
+                    self.skip_next_cr = true;
+                }
                 return;
             }
             let allow = (ctrl
@@ -677,6 +786,9 @@ impl App {
             }
         }
         if self.find.focus == Focus::Editor && self.assist_key(vk) {
+            if VIRTUAL_KEY(vk) == VK_RETURN {
+                self.skip_next_cr = true;
+            }
             return;
         }
         if self.find.focus == Focus::Editor && !self.settings.shortcuts.is_empty() {
@@ -733,6 +845,38 @@ impl App {
                 self.find_or_open(!shift);
                 return;
             }
+            VK_F2 if ctrl => {
+                self.toggle_bookmark();
+                return;
+            }
+            VK_F2 => {
+                self.jump_bookmark(!shift);
+                return;
+            }
+            VK_G if ctrl && !shift => {
+                self.open_goto_line();
+                return;
+            }
+            VK_P if ctrl && !shift => {
+                self.open_quick_open();
+                return;
+            }
+            VK_T if ctrl && shift => {
+                self.reopen_closed_tab(None);
+                return;
+            }
+            VK_OEM_PLUS | VK_ADD if ctrl => {
+                self.zoom_by(1.0);
+                return;
+            }
+            VK_OEM_MINUS | VK_SUBTRACT if ctrl => {
+                self.zoom_by(-1.0);
+                return;
+            }
+            VK_0 | VK_NUMPAD0 if ctrl && !shift => {
+                self.zoom_reset();
+                return;
+            }
             VK_Q if ctrl && shift => {
                 self.exec(crate::menu::Cmd::ToggleTop);
                 return;
@@ -771,31 +915,49 @@ impl App {
                 return;
             }
             VK_UP if alt && !ctrl => {
+                if self.reject_if_readonly() {
+                    return;
+                }
                 self.doc_mut().move_or_dup(true, shift);
                 self.reveal();
                 return;
             }
             VK_DOWN if alt && !ctrl => {
+                if self.reject_if_readonly() {
+                    return;
+                }
                 self.doc_mut().move_or_dup(false, shift);
                 self.reveal();
                 return;
             }
             VK_K if ctrl && shift => {
+                if self.reject_if_readonly() {
+                    return;
+                }
                 self.doc_mut().delete_lines();
                 self.reveal();
                 return;
             }
             VK_OEM_2 if ctrl && !shift && !alt => {
+                if self.reject_if_readonly() {
+                    return;
+                }
                 self.doc_mut().toggle_comment();
                 self.reveal();
                 return;
             }
             VK_OEM_6 if ctrl && !shift && !alt => {
+                if self.reject_if_readonly() {
+                    return;
+                }
                 self.doc_mut().indent(true);
                 self.reveal();
                 return;
             }
             VK_OEM_4 if ctrl && !shift && !alt => {
+                if self.reject_if_readonly() {
+                    return;
+                }
                 self.doc_mut().indent(false);
                 self.reveal();
                 return;
@@ -864,11 +1026,45 @@ impl App {
                 self.open_main_menu();
                 return;
             }
-            VK_BACK => d.backspace(false),
-            VK_DELETE => d.backspace(true),
+            VK_BACK => {
+                if self.reject_if_readonly() {
+                    return;
+                }
+                self.doc_mut().backspace(false);
+            }
+            VK_DELETE => {
+                if self.reject_if_readonly() {
+                    return;
+                }
+                self.doc_mut().backspace(true);
+            }
             VK_TAB if ctrl => {
                 self.next_tab(if shift { -1 } else { 1 });
                 return;
+            }
+            VK_TAB => {
+                if self.reject_if_readonly() {
+                    return;
+                }
+                if shift {
+                    self.doc_mut().indent(false);
+                } else {
+                    let (a, b) = self.doc().sel();
+                    let multiline = b > a && self.doc().pos_to_lc(a).0 != self.doc().pos_to_lc(b).0;
+                    if multiline {
+                        self.doc_mut().indent(true);
+                    } else if self.doc().insert_spaces {
+                        let w = self.doc().tab_size.clamp(1, 16) as usize;
+                        let col = self.doc().pos_to_lc(a).1;
+                        let spaces = w - (col % w);
+                        let s = " ".repeat(spaces);
+                        self.insert_text(&s);
+                        return;
+                    } else {
+                        self.insert_text("\t");
+                        return;
+                    }
+                }
             }
             VK_N if ctrl => {
                 self.new_tab();
@@ -888,10 +1084,16 @@ impl App {
             }
             VK_Y if ctrl && shift => self.toggle_theme_panel(),
             VK_Z if ctrl => {
-                d.do_undo();
+                if self.reject_if_readonly() {
+                    return;
+                }
+                self.doc_mut().do_undo();
             }
             VK_Y if ctrl => {
-                d.do_redo();
+                if self.reject_if_readonly() {
+                    return;
+                }
+                self.doc_mut().do_redo();
             }
             VK_A if ctrl => d.select_all(),
             VK_C if ctrl => {
@@ -899,9 +1101,17 @@ impl App {
                 return;
             }
             VK_X if ctrl => {
+                if self.reject_if_readonly() {
+                    return;
+                }
                 self.cut();
             }
-            VK_V if ctrl => self.paste(),
+            VK_V if ctrl => {
+                if self.reject_if_readonly() {
+                    return;
+                }
+                self.paste();
+            }
             _ => return,
         }
         self.reveal();
@@ -1073,10 +1283,33 @@ impl App {
     }
 }
 
-/// 設定・セッションの置き場(環境変数 SOBAPAD_DATA_DIR で差し替え可)
+/// 実行ファイルと同じフォルダに `portable` ファイル/フォルダ、または `data` フォルダがあれば
+/// ポータブルモード用のデータ置き場を返す。
+pub fn resolve_portable_dir(exe_dir: &Path) -> Option<PathBuf> {
+    let portable = exe_dir.join("portable");
+    if portable.is_dir() {
+        return Some(portable);
+    }
+    if portable.is_file() {
+        return Some(exe_dir.join("data"));
+    }
+    let data = exe_dir.join("data");
+    if data.is_dir() {
+        return Some(data);
+    }
+    None
+}
+
+/// 設定・セッションの置き場(環境変数 SOBAPAD_DATA_DIR > ポータブルモード > %APPDATA%\SobaPad)
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SOBAPAD_DATA_DIR") {
         return PathBuf::from(p);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+        && let Some(portable) = resolve_portable_dir(dir)
+    {
+        return portable;
     }
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
@@ -1093,6 +1326,8 @@ fn new_doc(settings: &Settings) -> Doc {
         line_ending: settings.new_line_ending,
         mixed_line_endings: false,
     };
+    d.tab_size = settings.tab_size.clamp(1, 16);
+    d.insert_spaces = settings.insert_spaces;
     d
 }
 
@@ -1129,6 +1364,32 @@ pub fn system_dark() -> bool {
 #[cfg(test)]
 mod path_tests {
     use super::*;
+
+    #[test]
+    fn portable_dir_is_detected_from_marker_file_or_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(resolve_portable_dir(tmp.path()), None);
+
+        std::fs::write(tmp.path().join("portable"), b"").unwrap();
+        assert_eq!(
+            resolve_portable_dir(tmp.path()),
+            Some(tmp.path().join("data"))
+        );
+
+        let tmp2 = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp2.path().join("portable")).unwrap();
+        assert_eq!(
+            resolve_portable_dir(tmp2.path()),
+            Some(tmp2.path().join("portable"))
+        );
+
+        let tmp3 = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp3.path().join("data")).unwrap();
+        assert_eq!(
+            resolve_portable_dir(tmp3.path()),
+            Some(tmp3.path().join("data"))
+        );
+    }
 
     #[test]
     fn verbatim_prefixes_are_removed() {
