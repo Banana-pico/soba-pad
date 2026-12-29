@@ -6,6 +6,7 @@ mod banner;
 mod bookmark;
 mod closed;
 mod complete;
+mod csvview;
 mod ctxmenu;
 mod detach;
 mod dialogs;
@@ -17,20 +18,24 @@ mod fif;
 mod find;
 mod fold;
 mod font_ui;
+mod format;
 mod gfx;
 mod ghost;
 mod history_ui;
 mod hover;
+mod keymacro;
 mod lang;
 mod layout;
 mod marks;
 mod mdview;
 mod menu;
 mod multi;
+mod openlink;
 mod outline;
 mod pair;
 mod palette;
 mod panel;
+mod print;
 mod render;
 mod search;
 mod session;
@@ -282,7 +287,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     a.rect_begin(x, y); // Alt+ドラッグ: 矩形選択
                 } else if ctrl {
                     let p = a.hit(x, y);
-                    a.doc_mut().add_cursor_at(p); // Ctrl+クリック: カーソルを追加
+                    if !a.try_open_link_at(p) {
+                        a.doc_mut().add_cursor_at(p); // Ctrl+クリック: カーソルを追加
+                    }
                 } else {
                     let p = a.hit(x, y);
                     a.doc_mut().move_to(p, shift);
@@ -415,6 +422,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     && !a.sidebar_wheel(-(d as isize) * 3)
                     && !a.outline_wheel(-(d as isize) * 3)
                     && !a.split_wheel(-(d as isize) * 3)
+                    && !a.csv_wheel(-(d as isize) * 3, shift)
                     && !a.md_wheel(-(d as isize) * 3)
                 {
                     if shift {
@@ -442,6 +450,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }
         WM_SYSKEYDOWN if wp.0 as u16 == VK_Z.0 => {
             with(|a| a.exec(menu::Cmd::ToggleWrap));
+            LRESULT(0)
+        }
+        // Alt+Enter: カーソル下の URL / ファイルパスを開く
+        WM_SYSKEYDOWN if wp.0 as u16 == 0x0D => {
+            with(|a| {
+                a.skip_next_cr = true;
+                a.open_link_at_caret();
+            });
             LRESULT(0)
         }
         WM_COPYDATA => {

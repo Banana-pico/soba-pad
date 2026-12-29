@@ -262,6 +262,7 @@ impl App {
                 StatusHit::MdView => "Markdown の編集ビューと閲覧ビューを切り替え (Ctrl+Shift+V)",
                 StatusHit::Tail => "末尾追従(tail)モード中(クリックで解除)",
                 StatusHit::Indent => "インデント設定(タブ幅・スペース/タブの切り替え・一括変換)",
+                StatusHit::MacroRec => "キーマクロ記録中(クリックまたは Ctrl+Shift+R で記録終了)",
                 StatusHit::More => "幅が足りず隠れている項目",
                 StatusHit::Lang => "言語(クリックで手動切り替え)",
                 StatusHit::Encoding | StatusHit::Eol => return None,

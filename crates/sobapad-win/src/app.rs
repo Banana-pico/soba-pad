@@ -83,6 +83,7 @@ pub struct App {
     pub fnt: crate::font_ui::FontPanel,
     pub scut: crate::shortcut_ui::ShortcutPanel,
     pub md: crate::mdview::MdState,
+    pub csv: std::cell::RefCell<crate::csvview::CsvCache>,
     /// 右クリックしたリンクのアドレス(閲覧ビュー)
     pub md_ctx_link: Option<String>,
     /// 縦スクロールバーのドラッグ状態
@@ -112,6 +113,8 @@ pub struct App {
     pub msg: String,
     /// 文字数メニューの「クリックでコピー」の値
     pub stat_copy: Vec<String>,
+    /// 簡易キーマクロ(記録・再生)
+    pub keymacro: crate::keymacro::KeyMacro,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -138,6 +141,8 @@ pub enum StatusHit {
     Tail,
     /// インデント(スペース/タブ・タブ幅)
     Indent,
+    /// キーマクロ記録中バッジ(クリックで記録終了)
+    MacroRec,
 }
 
 impl StatusHit {
@@ -160,6 +165,7 @@ impl StatusHit {
                 | StatusHit::MdView
                 | StatusHit::Tail
                 | StatusHit::Indent
+                | StatusHit::MacroRec
                 | StatusHit::Assist
                 | StatusHit::Font
         )
@@ -220,6 +226,7 @@ impl App {
             fnt: Default::default(),
             scut: Default::default(),
             md: Default::default(),
+            csv: Default::default(),
             md_ctx_link: None,
             vbar: Default::default(),
             uia_last: None,
@@ -238,6 +245,7 @@ impl App {
             status_more_x: 0.0,
             msg: String::new(),
             stat_copy: Vec::new(),
+            keymacro: Default::default(),
         }
     }
 
@@ -308,6 +316,7 @@ impl App {
             StatusHit::MdView => self.toggle_md_view(),
             StatusHit::Tail => self.toggle_tail(),
             StatusHit::Indent => self.open_indent_menu(x0),
+            StatusHit::MacroRec => self.macro_toggle_record(),
         }
     }
 
@@ -694,6 +703,7 @@ impl App {
             || (self.sui.open && !matches!(self.find.focus, Focus::FontMain | Focus::FontJa))
             || self.scut.open
             || self.md_active()
+            || self.csv_active()
         {
             return;
         }
@@ -881,14 +891,22 @@ impl App {
                 self.exec(crate::menu::Cmd::ToggleTop);
                 return;
             }
+            VK_R if ctrl && shift => {
+                self.macro_toggle_record();
+                return;
+            }
+            VK_E if ctrl && shift => {
+                self.macro_play(1);
+                return;
+            }
             VK_ESCAPE if self.find.open => {
                 self.close_find();
                 return;
             }
             _ => {}
         }
-        // Markdown の閲覧ビュー: スクロールだけを受け付ける
-        if self.find.focus == Focus::Editor && self.md_key(vk, ctrl, shift) {
+        // Markdown / CSV の閲覧ビュー: スクロールだけを受け付ける
+        if self.find.focus == Focus::Editor && (self.md_key(vk, ctrl, shift) || self.csv_key(vk)) {
             return;
         }
         let page = self.page_lines();
@@ -995,6 +1013,17 @@ impl App {
             return;
         }
         if matches!(VIRTUAL_KEY(vk), VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT) {
+            if matches!(VIRTUAL_KEY(vk), VK_UP | VK_DOWN) {
+                self.keymacro.record(crate::keymacro::MacroStep::Move {
+                    key: if VIRTUAL_KEY(vk) == VK_UP {
+                        crate::keymacro::MoveKey::Up
+                    } else {
+                        crate::keymacro::MoveKey::Down
+                    },
+                    shift,
+                    ctrl,
+                });
+            }
             let n = match VIRTUAL_KEY(vk) {
                 VK_UP => -1,
                 VK_DOWN => 1,
@@ -1008,19 +1037,49 @@ impl App {
         let d = self.doc_mut();
         let (line, _) = d.pos_to_lc(d.caret);
         match VIRTUAL_KEY(vk) {
-            VK_LEFT => d.move_to(d.caret.saturating_sub(1), shift),
-            VK_RIGHT => d.move_to(d.caret + 1, shift),
+            VK_LEFT => {
+                self.keymacro.record(crate::keymacro::MacroStep::Move {
+                    key: crate::keymacro::MoveKey::Left,
+                    shift,
+                    ctrl,
+                });
+                let p = self.doc().caret.saturating_sub(1);
+                self.doc_mut().move_to(p, shift);
+            }
+            VK_RIGHT => {
+                self.keymacro.record(crate::keymacro::MacroStep::Move {
+                    key: crate::keymacro::MoveKey::Right,
+                    shift,
+                    ctrl,
+                });
+                let p = self.doc().caret + 1;
+                self.doc_mut().move_to(p, shift);
+            }
             VK_HOME => {
-                let p = if ctrl { 0 } else { d.lc_to_pos(line, 0) };
-                d.move_to(p, shift)
+                self.keymacro.record(crate::keymacro::MacroStep::Move {
+                    key: crate::keymacro::MoveKey::Home,
+                    shift,
+                    ctrl,
+                });
+                let p = if ctrl {
+                    0
+                } else {
+                    self.doc().lc_to_pos(line, 0)
+                };
+                self.doc_mut().move_to(p, shift);
             }
             VK_END => {
+                self.keymacro.record(crate::keymacro::MacroStep::Move {
+                    key: crate::keymacro::MoveKey::End,
+                    shift,
+                    ctrl,
+                });
                 let p = if ctrl {
-                    d.len_chars()
+                    self.doc().len_chars()
                 } else {
-                    d.lc_to_pos(line, usize::MAX / 2)
+                    self.doc().lc_to_pos(line, usize::MAX / 2)
                 };
-                d.move_to(p, shift)
+                self.doc_mut().move_to(p, shift);
             }
             VK_F10 => {
                 self.open_main_menu();
@@ -1030,12 +1089,16 @@ impl App {
                 if self.reject_if_readonly() {
                     return;
                 }
+                self.keymacro
+                    .record(crate::keymacro::MacroStep::Backspace(false));
                 self.doc_mut().backspace(false);
             }
             VK_DELETE => {
                 if self.reject_if_readonly() {
                     return;
                 }
+                self.keymacro
+                    .record(crate::keymacro::MacroStep::Backspace(true));
                 self.doc_mut().backspace(true);
             }
             VK_TAB if ctrl => {

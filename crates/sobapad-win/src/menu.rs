@@ -75,6 +75,7 @@ pub enum Cmd {
     MdLinkOpen,
     MdLinkCopy,
     MdView,
+    CsvView,
     ToggleTail,
     SplitRight,
     SplitBottom,
@@ -158,6 +159,15 @@ pub enum Cmd {
     BookmarkExtract,
     BookmarkDelete,
     BookmarkDeleteUnmarked,
+    FormatJson,
+    MinifyJson,
+    FormatXml,
+    MinifyXml,
+    MacroToggleRecord,
+    MacroPlay,
+    MacroPlayToEnd,
+    OpenLinkAtCaret,
+    Print,
 }
 
 pub enum Item {
@@ -731,6 +741,7 @@ impl App {
                     Item::Sep,
                     cmd("保存\tCtrl+S", Cmd::Save),
                     cmd("名前を付けて保存…\tCtrl+Shift+S", Cmd::SaveAs),
+                    cmd("印刷…", Cmd::Print),
                     cmd("保存履歴…", Cmd::History),
                     Item::Sep,
                     cmd("タブを閉じる\tCtrl+W", Cmd::CloseTab),
@@ -870,6 +881,12 @@ impl App {
                     cmd("フォント…", Cmd::FontPanel),
                     cmd("Markdown 閲覧ビュー\tCtrl+Shift+V", Cmd::MdView),
                     Item::Cmd {
+                        label: "CSV / TSV 表ビュー".into(),
+                        cmd: Cmd::CsvView,
+                        checked: self.csv_active(),
+                        enabled: true,
+                    },
+                    Item::Cmd {
                         label: "末尾追従 (tail) モード".into(),
                         cmd: Cmd::ToggleTail,
                         checked: self.doc().tail.is_some(),
@@ -966,6 +983,9 @@ impl App {
         if mutates_text && self.reject_if_readonly() {
             return;
         }
+        if mutates_text {
+            self.keymacro.record(crate::keymacro::MacroStep::Cmd(c));
+        }
         match c {
             Cmd::New => self.new_tab(),
             Cmd::Open => self.open_dialog(),
@@ -1021,6 +1041,15 @@ impl App {
             Cmd::BookmarkExtract => self.extract_bookmarked_to_tab(),
             Cmd::BookmarkDelete => self.delete_bookmarked_lines(true),
             Cmd::BookmarkDeleteUnmarked => self.delete_bookmarked_lines(false),
+            Cmd::FormatJson => self.run_format(crate::format::FormatKind::JsonPretty),
+            Cmd::MinifyJson => self.run_format(crate::format::FormatKind::JsonMinify),
+            Cmd::FormatXml => self.run_format(crate::format::FormatKind::XmlPretty),
+            Cmd::MinifyXml => self.run_format(crate::format::FormatKind::XmlMinify),
+            Cmd::MacroToggleRecord => self.macro_toggle_record(),
+            Cmd::MacroPlay => self.macro_play(1),
+            Cmd::MacroPlayToEnd => self.macro_play_to_end(),
+            Cmd::OpenLinkAtCaret => self.open_link_at_caret(),
+            Cmd::Print => self.print_current_doc(),
             Cmd::Fold => self.doc_mut().fold_caret(),
             Cmd::Unfold => self.doc_mut().unfold_caret(),
             Cmd::FoldAll => self.doc_mut().fold_all(),
@@ -1187,6 +1216,7 @@ impl App {
             Cmd::TabGo(i) => self.switch(i as usize),
             Cmd::Shortcuts => self.open_shortcuts(),
             Cmd::MdView => self.toggle_md_view(),
+            Cmd::CsvView => self.toggle_csv_view(),
             Cmd::ToggleTail => self.toggle_tail(),
             Cmd::SplitRight => self.set_split(crate::split::SplitMode::Right),
             Cmd::SplitBottom => self.set_split(crate::split::SplitMode::Bottom),

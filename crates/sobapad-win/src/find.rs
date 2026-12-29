@@ -339,9 +339,11 @@ impl App {
     pub fn insert_text(&mut self, s: &str) {
         match self.find.focus {
             Focus::Editor => {
-                if self.md_active() || self.reject_if_readonly() {
+                if self.md_active() || self.csv_active() || self.reject_if_readonly() {
                     return;
                 }
+                self.keymacro
+                    .record(crate::keymacro::MacroStep::Insert(s.to_string()));
                 let mut cs = s.chars();
                 let single = cs.next().filter(|_| cs.next().is_none());
                 let plain = self.doc().lang_name() == crate::lang::PLAIN;

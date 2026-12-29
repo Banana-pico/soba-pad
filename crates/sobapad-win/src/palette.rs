@@ -57,6 +57,7 @@ fn all_items() -> Vec<Item> {
     add("ファイル", "開く…", "Ctrl+O", Cmd::Open);
     add("ファイル", "保存", "Ctrl+S", Cmd::Save);
     add("ファイル", "名前を付けて保存…", "Ctrl+Shift+S", Cmd::SaveAs);
+    add("ファイル", "印刷…", "", Cmd::Print);
     add("ファイル", "保存履歴…", "", Cmd::History);
     add("ファイル", "タブを閉じる", "Ctrl+W", Cmd::CloseTab);
     add(
@@ -120,6 +121,28 @@ fn all_items() -> Vec<Item> {
     for (i, (title, _)) in textconv::CONVERSIONS.iter().enumerate() {
         add("変換", title, "選択範囲 / なければ全体", Cmd::Conv(i as u8));
     }
+    add("整形", "JSON を整形 (Pretty Print)", "", Cmd::FormatJson);
+    add("整形", "JSON を圧縮 (Minify)", "", Cmd::MinifyJson);
+    add("整形", "XML を整形 (Pretty Print)", "", Cmd::FormatXml);
+    add("整形", "XML を圧縮 (Minify)", "", Cmd::MinifyXml);
+    add(
+        "マクロ",
+        "キーマクロの記録を開始 / 終了",
+        "Ctrl+Shift+R",
+        Cmd::MacroToggleRecord,
+    );
+    add(
+        "マクロ",
+        "キーマクロを再生 (1 回)",
+        "Ctrl+Shift+E",
+        Cmd::MacroPlay,
+    );
+    add(
+        "マクロ",
+        "キーマクロを末尾行まで繰り返し再生",
+        "",
+        Cmd::MacroPlayToEnd,
+    );
     add("検索", "検索・置換…", "Ctrl+F", Cmd::FindOpen);
     add("検索", "置換…", "Ctrl+H", Cmd::FindReplace);
     add("検索", "次を検索", "F3", Cmd::FindNext);
@@ -132,6 +155,12 @@ fn all_items() -> Vec<Item> {
     );
     add("検索", "開いている全タブを検索・置換…", "", Cmd::FindInTabs);
     add("移動", "指定行へ移動…", "Ctrl+G", Cmd::GotoLine);
+    add(
+        "移動",
+        "カーソル下の URL・ファイルを開く",
+        "Alt+Enter",
+        Cmd::OpenLinkAtCaret,
+    );
     add(
         "ブックマーク",
         "現在行のブックマークを切り替え",
@@ -195,6 +224,7 @@ fn all_items() -> Vec<Item> {
         "Ctrl+Shift+V",
         Cmd::MdView,
     );
+    add("表示", "CSV / TSV 表ビューの切り替え", "", Cmd::CsvView);
     add(
         "表示",
         "末尾追従 (tail) モードの切り替え",

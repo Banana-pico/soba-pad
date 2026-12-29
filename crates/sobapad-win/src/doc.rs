@@ -82,6 +82,10 @@ pub struct Doc {
     pub md_view: bool,
     pub md_scroll: std::cell::Cell<f32>,
     pub md_goto: std::cell::Cell<Option<usize>>,
+    /// 簡易 CSV/TSV 表ビューの状態
+    pub csv_view: bool,
+    pub csv_scroll_y: usize,
+    pub csv_scroll_x: usize,
     /// 文字化け警告バーの情報
     pub mojibake: Option<crate::banner::MojibakeInfo>,
     /// 末尾追従(tail)モードの状態
@@ -142,6 +146,9 @@ impl Doc {
             md_view: false,
             md_scroll: std::cell::Cell::new(0.0),
             md_goto: std::cell::Cell::new(None),
+            csv_view: false,
+            csv_scroll_y: 0,
+            csv_scroll_x: 0,
             mojibake: None,
             tail: None,
             tab_size: 4,

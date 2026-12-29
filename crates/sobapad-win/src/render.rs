@@ -960,6 +960,8 @@ impl App {
             }
             if md_on {
                 self.draw_md(&rt, &p);
+            } else if self.csv_active() {
+                self.draw_csv(&rt, &p);
             }
             self.draw_vbar(&rt, &p);
             rt.PopAxisAlignedClip();
@@ -1118,6 +1120,9 @@ impl App {
                     ("追従中(tail)", "追従")
                 };
                 entries.insert(5, tag(full, short, StatusHit::Tail, 0));
+            }
+            if self.keymacro.recording {
+                entries.insert(5, tag("● マクロ記録中", "● 記録", StatusHit::MacroRec, 0));
             }
             for e in entries.iter_mut().take(6) {
                 e.left = true; // 先頭 6 件(位置・文字数・言語・インデント・文字コード・改行)が「状態」グループ
