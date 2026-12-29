@@ -161,12 +161,17 @@ fn key_of(parts: &[u64]) -> u64 {
 }
 
 impl App {
-    /// 閲覧ビューが有効か(Markdown の文書で、切り替えがオン)
+    /// 閲覧ビュー(全画面)が有効か(Markdown の文書で、切り替えがオン)
     pub fn md_active(&self) -> bool {
         // 大きすぎる文書(切り替え後に巨大化した場合も含む)は、全ブロックを組まないよう閲覧ビューにしない
         self.doc().md_view
             && self.doc().lang_name() == "Markdown"
             && self.doc().len_chars() <= MAX_CHARS
+    }
+
+    /// 閲覧ビュー(全画面または副ペインのプレビュー)が画面上に表示中か
+    pub fn md_visible(&self) -> bool {
+        self.md_active() || self.md_split_active()
     }
 
     /// 編集ビューと閲覧ビューの切り替え
@@ -205,13 +210,23 @@ impl App {
         self.invalidate();
     }
 
-    fn md_area(&self) -> (f32, f32, f32, f32) {
+    fn md_main_area(&self) -> (f32, f32, f32, f32) {
         (
             self.ed_left(),
             self.ed_top(),
             self.ed_right(),
             self.work_bottom(),
         )
+    }
+
+    fn md_area(&self) -> (f32, f32, f32, f32) {
+        if self.md_active() {
+            return self.md_main_area();
+        }
+        if let Some(r) = self.split_md_body_rect() {
+            return r;
+        }
+        self.md_main_area()
     }
 
     pub(crate) fn md_max_scroll(&self) -> f32 {
@@ -341,14 +356,14 @@ impl App {
         true
     }
 
-    fn md_in_area(&self, x: f32, y: f32) -> bool {
-        let (l, t, r, b) = self.md_area();
-        x >= l && x < r && y >= t && y < b
+    pub(crate) fn md_in_area(&self, x: f32, y: f32) -> bool {
+        let hit = |(l, t, r, b): (f32, f32, f32, f32)| x >= l && x < r && y >= t && y < b;
+        (self.md_active() && hit(self.md_main_area())) || self.split_md_body_rect().is_some_and(hit)
     }
 
     /// クリック: リンクなら開く。閲覧ビュー中のエディタ領域のクリックは、すべて処理済みにする
     pub fn md_click(&mut self, x: f32, y: f32) -> bool {
-        if !self.md_active() || !self.md_in_area(x, y) {
+        if !self.md_visible() || !self.md_in_area(x, y) {
             return false;
         }
         if let Some(url) = self.md_link_at(x, y) {
@@ -393,7 +408,7 @@ impl App {
     }
 
     pub fn md_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
-        if !self.md_active() || !self.md_in_area(x, y) {
+        if !self.md_visible() || !self.md_in_area(x, y) {
             return None;
         }
         Some(if self.md_link_at(x, y).is_some() {
@@ -943,7 +958,11 @@ impl App {
     }
 
     pub fn draw_md(&self, rt: &ID2D1HwndRenderTarget, p: &Pal) {
-        let (l, t, r, b) = self.md_area();
+        self.draw_md_in(rt, p, self.md_main_area());
+    }
+
+    pub fn draw_md_in(&self, rt: &ID2D1HwndRenderTarget, p: &Pal, area: (f32, f32, f32, f32)) {
+        let (l, t, r, b) = area;
         let sc = self.g.scale;
         let br = |c: u32, a: f32| unsafe { rt.CreateSolidColorBrush(&rgb(c, a), None).unwrap() };
         unsafe {

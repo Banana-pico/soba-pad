@@ -52,6 +52,19 @@ impl App {
 /// 直近に OS へ伝えたタイトルバーの明暗(-1: 未設定)
 static TITLE_DARK: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
 
+/// 任意のウィンドウのタイトルバーを明暗に合わせる
+pub fn set_dark_title_bar(hwnd: windows::Win32::Foundation::HWND, dark: bool) {
+    let on = windows::core::BOOL::from(dark);
+    unsafe {
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &on as *const _ as *const _,
+            size_of::<windows::core::BOOL>() as u32,
+        );
+    }
+}
+
 impl App {
     /// タイトルバーを現在のテーマの明暗に合わせる(変わったときだけ OS を呼ぶ)
     pub fn sync_title_bar(&self) {
@@ -60,14 +73,9 @@ impl App {
         if TITLE_DARK.swap(v, Relaxed) == v {
             return;
         }
-        let on = windows::core::BOOL::from(self.dark);
-        unsafe {
-            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-                self.hwnd,
-                windows::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE,
-                &on as *const _ as *const _,
-                size_of::<windows::core::BOOL>() as u32,
-            );
+        set_dark_title_bar(self.hwnd, self.dark);
+        if let Some(h) = self.compare.win_hwnd {
+            set_dark_title_bar(h, self.dark);
         }
     }
 }

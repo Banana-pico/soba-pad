@@ -117,9 +117,9 @@ impl App {
         }
     }
 
-    /// エディタ領域の上端(タブ列と、開いていれば警告バー・検索バーの下)
+    /// エディタ領域の上端(タブ列と、開いていれば警告バー・検索バー・分割主ペインヘッダの下)
     pub fn ed_top(&self) -> f32 {
-        self.g.top_px + self.banner_h() + self.find_h()
+        self.g.top_px + self.banner_h() + self.find_h() + self.main_split_hdr_h()
     }
 
     // ---- 開閉・検索の実行 ----

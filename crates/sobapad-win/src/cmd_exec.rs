@@ -78,7 +78,13 @@ impl App {
                 self.doc_mut().do_redo();
             }
             Cmd::Cut => self.cut(),
-            Cmd::Copy => self.copy(),
+            Cmd::Copy => {
+                if self.csv_active() {
+                    self.csv_copy_cell();
+                } else {
+                    self.copy();
+                }
+            }
             Cmd::Paste => self.paste(),
             Cmd::SelectAll => self.doc_mut().select_all(),
             Cmd::ToggleTheme => self.toggle_theme_panel(),

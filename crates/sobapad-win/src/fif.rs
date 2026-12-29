@@ -120,9 +120,14 @@ impl App {
         }
     }
 
-    /// エディタ主ペインの下端(フォルダ内検索・上下分割の副ペインの上)
+    /// 画面下部のドッキングパネル合計高さ(フォルダ内検索または差分比較)
+    pub fn bottom_panel_h(&self) -> f32 {
+        self.fif_h() + self.compare_h()
+    }
+
+    /// エディタ主ペインの下端(下部パネル・上下分割の副ペインの上)
     pub fn work_bottom(&self) -> f32 {
-        self.client_height() - self.g.bot_px - self.fif_h() - self.split_bottom_h()
+        self.client_height() - self.g.bot_px - self.bottom_panel_h() - self.split_bottom_h()
     }
 
     fn fif_y0(&self) -> f32 {
@@ -142,6 +147,7 @@ impl App {
     }
 
     fn open_fif_with(&mut self, scope: FifScope) {
+        self.compare.open = false;
         self.fif.scope = scope;
         if self.fif.folder.is_none() {
             self.fif.folder = self.sidebar.root.clone().or_else(|| {

@@ -137,14 +137,14 @@ pub enum StatusHit {
     Settings,
     /// 幅が足りないときに畳んだ項目のメニュー
     More,
-    /// Markdown の編集ビュー/閲覧ビューの切り替え
-    MdView,
     /// 末尾追従(tail)モードの表示・解除
     Tail,
     /// インデント(スペース/タブ・タブ幅)
     Indent,
     /// キーマクロ記録中バッジ(クリックで記録終了)
     MacroRec,
+    /// 画面分割(左右・上下・解除・同期スクロール)
+    Split,
 }
 
 impl StatusHit {
@@ -164,12 +164,12 @@ impl StatusHit {
                 | StatusHit::Marks
                 | StatusHit::Settings
                 | StatusHit::More
-                | StatusHit::MdView
                 | StatusHit::Tail
                 | StatusHit::Indent
                 | StatusHit::MacroRec
                 | StatusHit::Assist
                 | StatusHit::Font
+                | StatusHit::Split
         )
     }
 }
@@ -316,10 +316,10 @@ impl App {
             StatusHit::Font => self.toggle_font_panel(),
             StatusHit::Settings => self.open_settings(),
             StatusHit::More => self.open_more_menu(x0),
-            StatusHit::MdView => self.toggle_md_view(),
             StatusHit::Tail => self.toggle_tail(),
             StatusHit::Indent => self.open_indent_menu(x0),
             StatusHit::MacroRec => self.macro_toggle_record(),
+            StatusHit::Split => self.open_split_menu(x0),
         }
     }
 
@@ -334,6 +334,7 @@ impl App {
         if i < self.docs.len() {
             self.active = i;
             self.comp.clear();
+            self.split_on_tab_switch();
             self.tab_into_view();
             self.reveal();
         }
@@ -688,8 +689,8 @@ impl App {
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut rc);
         }
-        (((rc.bottom as f32 - self.ed_top() - self.g.bot_px - self.fif_h()) / self.g.lh.max(1.0))
-            as usize)
+        (((rc.bottom as f32 - self.ed_top() - self.g.bot_px - self.bottom_panel_h())
+            / self.g.lh.max(1.0)) as usize)
             .max(1)
     }
 
@@ -702,10 +703,9 @@ impl App {
         self.skip_next_cr = false;
         // モーダルな画面が開いている間は、文字を本文へ入れない
         if self.hist.open
-            || self.compare.open
             || (self.sui.open && !matches!(self.find.focus, Focus::FontMain | Focus::FontJa))
             || self.scut.open
-            || self.md_active()
+            || (self.md_active() && !self.split_active_focus())
             || self.csv_active()
         {
             return;
@@ -754,8 +754,9 @@ impl App {
             self.hist_key(vk);
             return;
         }
-        if self.compare.open {
-            self.compare_key(vk);
+        // 差分パネル表示中: F7 / Shift+F7 で次/前の変更箇所へ移動(非モーダルなので他キーは通常通りエディタへ)
+        if self.compare.open && VIRTUAL_KEY(vk) == VK_F7 {
+            self.compare_jump_hunk(!shift);
             return;
         }
         // 設定画面はモーダル: Esc で閉じ、ほかのキーは受け付けない
@@ -912,14 +913,14 @@ impl App {
             }
             _ => {}
         }
+        // 分割の副ペインにフォーカスがあるときは、副ペインで直接編集・移動する
+        if self.find.focus == Focus::Editor && self.split_key(vk, ctrl, shift) {
+            return;
+        }
         // Markdown / CSV の閲覧ビュー: スクロール・コピーだけを受け付ける
         if self.find.focus == Focus::Editor
             && (self.md_key(vk, ctrl, shift) || self.csv_key(vk, ctrl))
         {
-            return;
-        }
-        // 分割の副ペインにフォーカスがあるときは、副ペインで直接編集・移動する
-        if self.find.focus == Focus::Editor && self.split_key(vk, ctrl, shift) {
             return;
         }
         let page = self.page_lines();

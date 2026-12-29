@@ -559,6 +559,53 @@ impl App {
         }
     }
 
+    /// 画面分割メニューの共通項目(ステータスバー・☰メニュー・右クリックで共有)
+    pub(crate) fn split_menu_items(&self) -> Vec<Item> {
+        let split_on = self.split.mode != crate::split::SplitMode::Off;
+        vec![
+            Item::Cmd {
+                label: "左右に分割".into(),
+                cmd: Cmd::SplitRight,
+                checked: self.split.mode == crate::split::SplitMode::Right,
+                enabled: true,
+            },
+            Item::Cmd {
+                label: "上下に分割".into(),
+                cmd: Cmd::SplitBottom,
+                checked: self.split.mode == crate::split::SplitMode::Bottom,
+                enabled: true,
+            },
+            Item::Cmd {
+                label: "分割を解除".into(),
+                cmd: Cmd::SplitClose,
+                checked: false,
+                enabled: split_on,
+            },
+            Item::Sep,
+            Item::Cmd {
+                label: "同期スクロール".into(),
+                cmd: Cmd::SplitSyncScroll,
+                checked: self.split.sync_scroll,
+                enabled: split_on,
+            },
+            Item::Cmd {
+                label: "分割ペインのフォーカスを切り替え\tF6".into(),
+                cmd: Cmd::SplitFocusToggle,
+                checked: false,
+                enabled: split_on && !self.md_split_active(),
+            },
+        ]
+    }
+
+    /// ステータスバー「分割」のポップアップメニュー
+    pub fn open_split_menu(&mut self, x: f32) {
+        let y = self.client_height() - self.g.bot_px;
+        let items = self.split_menu_items();
+        if let Some(c) = self.popup(x, y, items, true) {
+            self.exec(c);
+        }
+    }
+
     pub fn open_indent_menu(&mut self, x: f32) {
         let y = self.client_height() - self.g.bot_px;
         let d = self.doc();
@@ -734,6 +781,15 @@ impl App {
 
     fn main_menu(&self) -> Vec<Item> {
         let d = self.doc();
+        let ro = d.tail.is_some();
+        let has_bm = !d.bookmarks.is_empty();
+        let has_macro = !self.keymacro.steps.is_empty();
+        let toggle = |label: &str, c: Cmd, enabled: bool| Item::Cmd {
+            label: label.into(),
+            cmd: c,
+            checked: false,
+            enabled,
+        };
         vec![
             Item::Sub(
                 "ファイル".into(),
@@ -741,6 +797,8 @@ impl App {
                     cmd("新規\tCtrl+N", Cmd::New),
                     cmd("開く…\tCtrl+O", Cmd::Open),
                     self.recent_menu(),
+                    cmd("クイックオープン\tCtrl+P", Cmd::QuickOpen),
+                    cmd("閉じたタブを開く\tCtrl+Shift+T", Cmd::ReopenClosed),
                     Item::Sep,
                     cmd("保存\tCtrl+S", Cmd::Save),
                     cmd("名前を付けて保存…\tCtrl+Shift+S", Cmd::SaveAs),
@@ -755,22 +813,12 @@ impl App {
             Item::Sub(
                 "編集".into(),
                 vec![
-                    Item::Cmd {
-                        label: "元に戻す\tCtrl+Z".into(),
-                        cmd: Cmd::Undo,
-                        checked: false,
-                        enabled: !d.undo.is_empty(),
-                    },
-                    Item::Cmd {
-                        label: "やり直し\tCtrl+Y".into(),
-                        cmd: Cmd::Redo,
-                        checked: false,
-                        enabled: !d.redo.is_empty(),
-                    },
+                    toggle("元に戻す\tCtrl+Z", Cmd::Undo, !d.undo.is_empty() && !ro),
+                    toggle("やり直し\tCtrl+Y", Cmd::Redo, !d.redo.is_empty() && !ro),
                     Item::Sep,
-                    cmd("切り取り\tCtrl+X", Cmd::Cut),
+                    toggle("切り取り\tCtrl+X", Cmd::Cut, !ro),
                     cmd("コピー\tCtrl+C", Cmd::Copy),
-                    cmd("貼り付け\tCtrl+V", Cmd::Paste),
+                    toggle("貼り付け\tCtrl+V", Cmd::Paste, !ro),
                     cmd("すべて選択\tCtrl+A", Cmd::SelectAll),
                     Item::Sep,
                     Item::Sub(
@@ -807,11 +855,22 @@ impl App {
                             cmd("小文字にする", Cmd::Lower),
                         ],
                     ),
+                    Item::Sub(
+                        "整形・フィルター".into(),
+                        vec![
+                            toggle("JSON を整形", Cmd::FormatJson, !ro),
+                            toggle("JSON を圧縮", Cmd::MinifyJson, !ro),
+                            Item::Sep,
+                            toggle("XML を整形", Cmd::FormatXml, !ro),
+                            toggle("XML を圧縮", Cmd::MinifyXml, !ro),
+                            Item::Sep,
+                            toggle("外部コマンドでフィルター…", Cmd::ExtFilter, !ro),
+                        ],
+                    ),
                     Item::Sep,
                     cmd("コメントの切り替え\tCtrl+/", Cmd::Comment),
                     cmd("インデントを増やす\tCtrl+]", Cmd::IndentMore),
                     cmd("インデントを減らす\tCtrl+[", Cmd::IndentLess),
-                    cmd("外部コマンドでフィルター…", Cmd::ExtFilter),
                     Item::Sep,
                     Item::Sub(
                         "折りたたみ".into(),
@@ -830,18 +889,8 @@ impl App {
                             cmd("上にカーソルを追加\tCtrl+Alt+\u{2191}", Cmd::CursorAbove),
                             cmd("下にカーソルを追加\tCtrl+Alt+\u{2193}", Cmd::CursorBelow),
                             Item::Sep,
-                            Item::Cmd {
-                                label: "矩形選択: Alt を押しながらドラッグ".into(),
-                                cmd: Cmd::Noop,
-                                checked: false,
-                                enabled: false,
-                            },
-                            Item::Cmd {
-                                label: "複数カーソル: Ctrl+クリック".into(),
-                                cmd: Cmd::Noop,
-                                checked: false,
-                                enabled: false,
-                            },
+                            toggle("矩形選択: Alt を押しながらドラッグ", Cmd::Noop, false),
+                            toggle("複数カーソル: Ctrl+クリック", Cmd::Noop, false),
                         ],
                     ),
                 ],
@@ -854,29 +903,67 @@ impl App {
                     Item::Sep,
                     cmd("次を検索\tF3", Cmd::FindNext),
                     cmd("前を検索\tShift+F3", Cmd::FindPrev),
-                    cmd("フォルダ内を検索…\tCtrl+Shift+F", Cmd::FindInFiles),
+                    Item::Sep,
+                    cmd("現在のタブ内を一覧検索…", Cmd::FindInCurrent),
+                    cmd("開いている全タブを検索…", Cmd::FindInTabs),
+                    cmd("フォルダ内を検索…\tCtrl+Shift+H", Cmd::FindInFiles),
+                    Item::Sep,
+                    cmd("指定行へ移動…\tCtrl+G", Cmd::GotoLine),
+                    cmd("見出し・関数へ移動\tCtrl+Shift+O", Cmd::OutlineJump),
+                    cmd("カーソル下の URL・ファイルを開く", Cmd::OpenLinkAtCaret),
+                    Item::Sep,
+                    Item::Sub(
+                        "ブックマーク".into(),
+                        vec![
+                            cmd("ブックマークの切り替え\tCtrl+F2", Cmd::BookmarkToggle),
+                            toggle("次のブックマークへ移動\tF2", Cmd::BookmarkNext, has_bm),
+                            toggle(
+                                "前のブックマークへ移動\tShift+F2",
+                                Cmd::BookmarkPrev,
+                                has_bm,
+                            ),
+                            Item::Sep,
+                            cmd("検索一致行をすべてブックマーク", Cmd::BookmarkMatches),
+                            toggle(
+                                "ブックマーク行を新しいタブへ抽出",
+                                Cmd::BookmarkExtract,
+                                has_bm,
+                            ),
+                            toggle("ブックマーク行を削除", Cmd::BookmarkDelete, has_bm && !ro),
+                            toggle(
+                                "ブックマーク以外の行を削除",
+                                Cmd::BookmarkDeleteUnmarked,
+                                has_bm && !ro,
+                            ),
+                            Item::Sep,
+                            toggle("ブックマークをすべて解除", Cmd::BookmarkClear, has_bm),
+                        ],
+                    ),
                 ],
             ),
             Item::Sub(
                 "表示".into(),
                 vec![
                     Item::Sub("折り返し".into(), self.wrap_menu()),
+                    Item::Sub(
+                        "ズーム".into(),
+                        vec![
+                            cmd("拡大 (フォント +1)", Cmd::ZoomIn),
+                            cmd("縮小 (フォント -1)", Cmd::ZoomOut),
+                            cmd("ズームをリセット", Cmd::ZoomReset),
+                        ],
+                    ),
+                    Item::Sep,
+                    Item::Cmd {
+                        label: "サイドバー\tCtrl+B".into(),
+                        cmd: Cmd::ToggleSidebar,
+                        checked: self.sidebar.open,
+                        enabled: true,
+                    },
                     Item::Cmd {
                         label: "アウトライン".into(),
                         cmd: Cmd::ToggleOutline,
                         checked: self.outline.open,
-                        enabled: true,
-                    },
-                    cmd("コマンドパレット	Ctrl+Shift+P", Cmd::Palette),
-                    cmd("クイックオープン\tCtrl+P", Cmd::QuickOpen),
-                    cmd("指定行へ移動…\tCtrl+G", Cmd::GotoLine),
-                    cmd("閉じたタブを開く\tCtrl+Shift+T", Cmd::ReopenClosed),
-                    cmd("見出し・関数へ移動	Ctrl+Shift+O", Cmd::OutlineJump),
-                    cmd("サイドバー\tCtrl+B", Cmd::ToggleSidebar),
-                    Item::Cmd {
-                        label: "空白・改行を表示\tCtrl+Shift+M".into(),
-                        cmd: Cmd::ToggleMarks,
-                        checked: self.show_marks,
                         enabled: true,
                     },
                     Item::Cmd {
@@ -885,11 +972,21 @@ impl App {
                         checked: self.settings.minimap,
                         enabled: true,
                     },
-                    cmd("設定…\tCtrl+,", Cmd::OpenSettings),
+                    Item::Cmd {
+                        label: "空白・改行を表示\tCtrl+Shift+M".into(),
+                        cmd: Cmd::ToggleMarks,
+                        checked: self.show_marks,
+                        enabled: true,
+                    },
                     Item::Sep,
                     cmd("配色テーマ…\tCtrl+Shift+Y", Cmd::ToggleTheme),
                     cmd("フォント…", Cmd::FontPanel),
-                    cmd("Markdown 閲覧ビュー\tCtrl+Shift+V", Cmd::MdView),
+                    Item::Cmd {
+                        label: "Markdown 閲覧ビュー\tCtrl+Shift+V".into(),
+                        cmd: Cmd::MdView,
+                        checked: self.md_active(),
+                        enabled: true,
+                    },
                     Item::Cmd {
                         label: "CSV / TSV 表ビュー".into(),
                         cmd: Cmd::CsvView,
@@ -899,64 +996,73 @@ impl App {
                     Item::Cmd {
                         label: "末尾追従 (tail) モード".into(),
                         cmd: Cmd::ToggleTail,
-                        checked: self.doc().tail.is_some(),
-                        enabled: self.doc().path.is_some(),
+                        checked: ro,
+                        enabled: d.path.is_some(),
                     },
                     Item::Sep,
-                    Item::Cmd {
-                        label: "左右に分割".into(),
-                        cmd: Cmd::SplitRight,
-                        checked: self.split.mode == crate::split::SplitMode::Right,
-                        enabled: true,
-                    },
-                    Item::Cmd {
-                        label: "上下に分割".into(),
-                        cmd: Cmd::SplitBottom,
-                        checked: self.split.mode == crate::split::SplitMode::Bottom,
-                        enabled: true,
-                    },
-                    Item::Cmd {
-                        label: "分割を解除".into(),
-                        cmd: Cmd::SplitClose,
-                        checked: false,
-                        enabled: self.split.mode != crate::split::SplitMode::Off,
-                    },
-                    Item::Cmd {
-                        label: "同期スクロール".into(),
-                        cmd: Cmd::SplitSyncScroll,
-                        checked: self.split.sync_scroll,
-                        enabled: self.split.mode != crate::split::SplitMode::Off,
-                    },
-                    Item::Cmd {
-                        label: "分割ペインのフォーカスを切り替え\tF6".into(),
-                        cmd: Cmd::SplitFocusToggle,
-                        checked: false,
-                        enabled: self.split.mode != crate::split::SplitMode::Off,
-                    },
-                    cmd("別のファイルと差分比較…", Cmd::CompareFile),
+                    Item::Sub("画面分割".into(), self.split_menu_items()),
+                    Item::Sep,
+                    cmd("設定…\tCtrl+,", Cmd::OpenSettings),
+                    cmd("キーボードショートカット…", Cmd::Shortcuts),
+                ],
+            ),
+            Item::Sub(
+                "ツール".into(),
+                vec![
                     Item::Sub(
-                        "別のタブと差分比較".into(),
-                        if self.docs.len() <= 1 {
-                            vec![Item::Cmd {
-                                label: "(他のタブがありません)".into(),
-                                cmd: Cmd::Noop,
-                                checked: false,
-                                enabled: false,
-                            }]
-                        } else {
-                            self.docs
-                                .iter()
-                                .enumerate()
-                                .filter(|(i, _)| *i != self.active)
-                                .take(20)
-                                .map(|(i, d)| {
-                                    cmd(&d.title().replace('&', "&&"), Cmd::CompareTab(i as u8))
-                                })
-                                .collect()
-                        },
+                        "キーマクロ".into(),
+                        vec![
+                            Item::Cmd {
+                                label: if self.keymacro.recording {
+                                    "記録を停止\tCtrl+Shift+R".into()
+                                } else {
+                                    "記録を開始\tCtrl+Shift+R".into()
+                                },
+                                cmd: Cmd::MacroToggleRecord,
+                                checked: self.keymacro.recording,
+                                enabled: !ro,
+                            },
+                            toggle(
+                                "キーマクロを再生\tCtrl+Shift+E",
+                                Cmd::MacroPlay,
+                                has_macro && !ro && !self.keymacro.recording,
+                            ),
+                            toggle(
+                                "末尾まで繰り返し再生",
+                                Cmd::MacroPlayToEnd,
+                                has_macro && !ro && !self.keymacro.recording,
+                            ),
+                        ],
+                    ),
+                    toggle("外部コマンドでフィルター…", Cmd::ExtFilter, !ro),
+                    Item::Sep,
+                    Item::Sub(
+                        "差分比較".into(),
+                        vec![
+                            cmd("別のファイルと差分比較…", Cmd::CompareFile),
+                            Item::Sub(
+                                "別のタブと差分比較".into(),
+                                if self.docs.len() <= 1 {
+                                    vec![toggle("(他のタブがありません)", Cmd::Noop, false)]
+                                } else {
+                                    self.docs
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(i, _)| *i != self.active)
+                                        .take(20)
+                                        .map(|(i, d)| {
+                                            cmd(
+                                                &d.title().replace('&', "&&"),
+                                                Cmd::CompareTab(i as u8),
+                                            )
+                                        })
+                                        .collect()
+                                },
+                            ),
+                        ],
                     ),
                     Item::Sep,
-                    cmd("キーボードショートカット…", Cmd::Shortcuts),
+                    cmd("コマンドパレット\tCtrl+Shift+P", Cmd::Palette),
                 ],
             ),
             Item::Sub("文字コード".into(), {
@@ -969,6 +1075,8 @@ impl App {
                 "ヘルプ".into(),
                 vec![
                     cmd("コマンドパレット\tCtrl+Shift+P", Cmd::Palette),
+                    cmd("キーボードショートカット…", Cmd::Shortcuts),
+                    Item::Sep,
                     cmd("SobaPad について", Cmd::About),
                 ],
             ),

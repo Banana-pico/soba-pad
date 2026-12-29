@@ -95,8 +95,12 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
 /// ダイアログ表示中の再入(WM_PAINT など)では借用できないので、その場合は何もしない
-fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+pub(crate) fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
+}
+
+fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    with_app(f)
 }
 
 fn xy(lp: LPARAM) -> (i32, i32) {
@@ -272,6 +276,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 if a.split_click(x as f32, y as f32, shift_now) {
                     return;
                 }
+                if a.main_split_hdr_click(x as f32, y as f32) {
+                    return;
+                }
                 if a.banner_click(x as f32, y as f32) {
                     return;
                 }
@@ -339,6 +346,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 }
                 if a.md_is_selecting() {
                     a.md_drag_to(x as f32, y as f32);
+                } else if a.compare_drag(x as f32, y as f32) {
+                    // 差分パネルの境界ドラッグリサイズ
                 } else if a.split_drag(x as f32, y as f32) {
                     // 副ペインのドラッグ選択
                 } else if a.dragging {
@@ -389,6 +398,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 CursorKind::Arrow => IDC_ARROW,
                 CursorKind::IBeam => IDC_IBEAM,
                 CursorKind::Hand => IDC_HAND,
+                CursorKind::SizeNs => IDC_SIZENS,
+                CursorKind::SizeWe => IDC_SIZEWE,
             };
             unsafe {
                 SetCursor(LoadCursorW(None, id).ok());
@@ -408,6 +419,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 a.font_up();
                 a.vbar_up();
                 a.minimap_up();
+                a.compare_up();
                 a.split_drag_end();
                 a.tab_drag_end();
             });
@@ -587,6 +599,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             LRESULT(0)
         }
         WM_DESTROY => {
+            with(|a| a.destroy_compare_window());
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }

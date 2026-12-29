@@ -117,28 +117,6 @@ pub fn plan(
     done(true, true, hidden)
 }
 
-/// Markdown の編集ビュー/閲覧ビューの表示。両方を並べ、現在の側を色で強調する
-pub const MD_EDIT: &str = "編集";
-pub const MD_VIEW: &str = "閲覧";
-pub const MD_SEP: &str = " | ";
-
-/// (全文, 短い表記)。全文は両方のモード名、短い表記は現在のモード名(切り替え先ではない)
-pub fn md_mode_labels(view_on: bool) -> (String, &'static str) {
-    (
-        format!("{MD_EDIT}{MD_SEP}{MD_VIEW}"),
-        if view_on { MD_VIEW } else { MD_EDIT },
-    )
-}
-
-/// 「⋯」メニューに畳まれたときの項目名(色で現状を示せないので、操作として書く)
-pub fn md_switch_label(view_on: bool) -> &'static str {
-    if view_on {
-        "編集ビューに切り替え"
-    } else {
-        "閲覧ビューに切り替え"
-    }
-}
-
 /// 一時メッセージの表示時間(ミリ秒)とタイマー ID
 const MSG_TIMER: usize = 5;
 const MSG_MS: u32 = 4000;
@@ -208,16 +186,6 @@ mod tests {
 
     fn w(e: &Entry, short: bool) -> f32 {
         e.label(short).chars().count() as f32 * 10.0
-    }
-
-    #[test]
-    fn md_mode_shows_the_current_mode_not_the_destination() {
-        // 全文は両方を並べる(強調は描画側)。短い表記は「いまのモード」
-        assert_eq!(md_mode_labels(false), ("編集 | 閲覧".to_string(), "編集"));
-        assert_eq!(md_mode_labels(true), ("編集 | 閲覧".to_string(), "閲覧"));
-        // 畳まれたメニューでは操作(切り替え先)を明記する
-        assert_eq!(md_switch_label(false), "閲覧ビューに切り替え");
-        assert_eq!(md_switch_label(true), "編集ビューに切り替え");
     }
 
     #[test]

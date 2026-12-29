@@ -45,6 +45,10 @@ impl App {
             }
             return;
         }
+        if self.md_split_active() && self.md_in_area(x, y) {
+            self.md_context_menu(x, y);
+            return;
+        }
         let in_editor = x >= self.ed_left()
             && x < self.ed_right()
             && y >= self.ed_top()
@@ -54,6 +58,8 @@ impl App {
         }
         if self.md_active() {
             self.md_context_menu(x, y);
+        } else if self.csv_active() {
+            self.csv_context_menu(x, y);
         } else {
             self.editor_menu(x, y);
         }
@@ -77,32 +83,73 @@ impl App {
         }
         self.invalidate();
         let d = self.doc();
+        let ro = d.tail.is_some();
         let has_sel = d.sel().0 != d.sel().1 || d.has_multi();
-        let is_md = d.lang_name() == "Markdown";
+        let lang = d.lang_name();
+        let is_csv = d
+            .path
+            .as_deref()
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("tsv"));
         let mut items = vec![
-            item("元に戻す\tCtrl+Z", Cmd::Undo, !d.undo.is_empty()),
-            item("やり直し\tCtrl+Y", Cmd::Redo, !d.redo.is_empty()),
+            item("元に戻す\tCtrl+Z", Cmd::Undo, !d.undo.is_empty() && !ro),
+            item("やり直し\tCtrl+Y", Cmd::Redo, !d.redo.is_empty() && !ro),
             Item::Sep,
-            item("切り取り\tCtrl+X", Cmd::Cut, has_sel),
+            item("切り取り\tCtrl+X", Cmd::Cut, has_sel && !ro),
             item("コピー\tCtrl+C", Cmd::Copy, has_sel),
-            item("貼り付け\tCtrl+V", Cmd::Paste, true),
+            item("貼り付け\tCtrl+V", Cmd::Paste, !ro),
             item("すべて選択\tCtrl+A", Cmd::SelectAll, true),
             Item::Sep,
-            item("行を複製(下へ)", Cmd::DupDown, true),
-            item("行を削除", Cmd::DelLine, true),
-            item("コメントの切り替え\tCtrl+/", Cmd::Comment, true),
+            item("行を複製(下へ)", Cmd::DupDown, !ro),
+            item("行を削除", Cmd::DelLine, !ro),
+            item("コメントの切り替え\tCtrl+/", Cmd::Comment, !ro),
+            item("ブックマークの切り替え\tCtrl+F2", Cmd::BookmarkToggle, true),
             Item::Sep,
-            item("大文字にする", Cmd::Upper, has_sel),
-            item("小文字にする", Cmd::Lower, has_sel),
+            item("大文字にする", Cmd::Upper, has_sel && !ro),
+            item("小文字にする", Cmd::Lower, has_sel && !ro),
+            item("外部コマンドでフィルター…", Cmd::ExtFilter, !ro),
+            item(
+                "カーソル下の URL・ファイルを開く",
+                Cmd::OpenLinkAtCaret,
+                true,
+            ),
+            Item::Sep,
+            Item::Sub("画面分割".into(), self.split_menu_items()),
+            Item::Sub("差分比較".into(), self.compare_menu_items()),
         ];
-        // Markdown の文書では、閲覧ビューへの切り替えを先頭に出す
-        if is_md {
-            items.insert(0, Item::Sep);
-            items.insert(
-                0,
-                item("閲覧ビューに切り替え\tCtrl+Shift+V", Cmd::MdView, true),
-            );
+        // 文書の種類に応じた専用操作を先頭に出す
+        let mut head: Vec<Item> = Vec::new();
+        if lang == "Markdown" {
+            head.push(item(
+                "閲覧ビューに切り替え\tCtrl+Shift+V",
+                Cmd::MdView,
+                true,
+            ));
+        } else if lang == "JSON" {
+            head.push(item("JSON を整形", Cmd::FormatJson, !ro));
+            head.push(item("JSON を圧縮", Cmd::MinifyJson, !ro));
+        } else if lang == "XML" {
+            head.push(item("XML を整形", Cmd::FormatXml, !ro));
+            head.push(item("XML を圧縮", Cmd::MinifyXml, !ro));
+        } else if is_csv {
+            head.push(item("CSV / TSV 表ビューに切り替え", Cmd::CsvView, true));
         }
+        if !head.is_empty() {
+            head.push(Item::Sep);
+            head.append(&mut items);
+            items = head;
+        }
+        self.popup_and_exec(x, y, items);
+    }
+
+    fn csv_context_menu(&mut self, x: f32, y: f32) {
+        let has_sel = self.csv.borrow().sel.is_some();
+        let items = vec![
+            item("編集ビューに切り替え", Cmd::CsvView, true),
+            Item::Sep,
+            item("選択セルをコピー\tCtrl+C", Cmd::Copy, has_sel),
+        ];
         self.popup_and_exec(x, y, items);
     }
 
@@ -110,10 +157,14 @@ impl App {
         let has_sel = self.md.borrow().selection.is_some_and(|(a, b)| a != b);
         let link = self.md_link_at(x, y);
         // 編集ビューのメニューと同じく、ビューの切り替えを先頭に出す
-        let mut items = vec![
-            item("編集ビューに切り替え\tCtrl+Shift+V", Cmd::MdView, true),
-            Item::Sep,
-        ];
+        let mut items = if self.md_split_active() {
+            vec![item("分割を解除", Cmd::SplitClose, true), Item::Sep]
+        } else {
+            vec![
+                item("編集ビューに切り替え\tCtrl+Shift+V", Cmd::MdView, true),
+                Item::Sep,
+            ]
+        };
         if link.is_some() {
             items.push(item("リンクを開く", Cmd::MdLinkOpen, true));
             items.push(item("リンクのアドレスをコピー", Cmd::MdLinkCopy, true));
@@ -125,20 +176,54 @@ impl App {
         self.popup_and_exec(x, y, items);
     }
 
+    fn compare_menu_items(&self) -> Vec<Item> {
+        let mut items = vec![item("別のファイルと差分比較…", Cmd::CompareFile, true)];
+        if self.docs.len() > 1 {
+            let others: Vec<Item> = self
+                .docs
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| *k != self.active)
+                .take(20)
+                .map(|(k, d)| {
+                    item(
+                        &d.title().replace('&', "&&"),
+                        Cmd::CompareTab(k as u8),
+                        true,
+                    )
+                })
+                .collect();
+            items.push(Item::Sub("別のタブと差分比較".into(), others));
+        }
+        items
+    }
+
     fn tab_menu(&mut self, i: usize, x: f32, y: f32) {
         let has_path = self.docs[i].path.is_some();
         let n = self.docs.len();
         let i8 = i.min(255) as u8;
-        let items = vec![
+        let mut items = vec![
             item("閉じる", Cmd::TabClose(i8), true),
             item("他のタブを閉じる", Cmd::TabCloseOthers(i8), n > 1),
             item("右側のタブを閉じる", Cmd::TabCloseRight(i8), i + 1 < n),
             Item::Sep,
+        ];
+        if i == self.active {
+            items.extend(self.compare_menu_items());
+        } else {
+            let cur_title = self.doc().title().replace('&', "&&");
+            items.push(item(
+                &format!("「{cur_title}」と差分比較"),
+                Cmd::CompareTab(i8),
+                true,
+            ));
+        }
+        items.extend([
             item("新しいウィンドウに移動", Cmd::TabDetach(i8), true),
             Item::Sep,
             item("パスをコピー", Cmd::TabCopyPath(i8), has_path),
             item("エクスプローラーで表示", Cmd::TabReveal(i8), has_path),
-        ];
+        ]);
         self.popup_and_exec(x, y, items);
     }
 

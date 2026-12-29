@@ -118,6 +118,21 @@ fn rows() -> Vec<Row> {
             Kind::Check(|s| s.minimap, |s, v| s.minimap = v),
         ),
         r(
+            "差分比較の表示位置",
+            "差分パネルの既定の表示位置(パネル内でも切り替えられます)",
+            Kind::Select(
+                || {
+                    pairs(&[
+                        ("bottom", "画面の下 (パネル)"),
+                        ("right", "画面の右 (パネル)"),
+                        ("popup", "別ウィンドウ"),
+                    ])
+                },
+                |s| s.compare_layout.clone(),
+                |s, v| s.compare_layout = v.to_string(),
+            ),
+        ),
+        r(
             "タブ幅",
             "タブ文字の表示幅とインデント幅(1〜16)",
             Kind::Number {

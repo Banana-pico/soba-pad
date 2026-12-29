@@ -33,6 +33,8 @@ pub struct Settings {
     pub ruler: bool,
     /// ミニマップ(右端の縮小プレビュー)を表示するか
     pub minimap: bool,
+    /// 差分比較パネルの既定表示位置("bottom" / "right" / "popup")
+    pub compare_layout: String,
     /// タブ幅(1〜16、既定 4)
     pub tab_size: u8,
     /// Tab キーでスペースを挿入するか(false ならタブ文字)
@@ -84,6 +86,7 @@ impl Default for Settings {
             column: 80,
             ruler: false,
             minimap: false,
+            compare_layout: "bottom".into(),
             tab_size: 4,
             insert_spaces: true,
             auto_indent_detect: true,
@@ -128,6 +131,9 @@ impl Settings {
         }
         if !matches!(self.wrap_mode.as_str(), "off" | "window" | "column") {
             self.wrap_mode = d.wrap_mode;
+        }
+        if !matches!(self.compare_layout.as_str(), "bottom" | "right" | "popup") {
+            self.compare_layout = d.compare_layout;
         }
         self.column = self.column.clamp(20, 400);
         self.tab_size = self.tab_size.clamp(1, 16);

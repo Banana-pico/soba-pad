@@ -52,6 +52,8 @@ pub enum CursorKind {
     Arrow,
     IBeam,
     Hand,
+    SizeNs,
+    SizeWe,
 }
 
 impl App {
@@ -142,7 +144,8 @@ impl App {
 
     pub fn cursor_kind(&self, x: f32, y: f32) -> CursorKind {
         if let Some(k) = self
-            .theme_cursor(x, y)
+            .compare_cursor(x, y)
+            .or_else(|| self.theme_cursor(x, y))
             .or_else(|| self.font_cursor(x, y))
             .or_else(|| self.md_cursor(x, y))
         {
@@ -263,10 +266,10 @@ impl App {
                 StatusHit::Sidebar => "サイドバー(開いているファイルとフォルダ) (Ctrl+B)",
                 StatusHit::Outline => "アウトライン(見出し・関数の一覧)の表示切り替え。Ctrl+Shift+O で見出し・関数へ移動",
                 StatusHit::Settings => "設定 (Ctrl+,)",
-                StatusHit::MdView => "Markdown の編集ビューと閲覧ビューを切り替え (Ctrl+Shift+V)",
                 StatusHit::Tail => "末尾追従(tail)モード中(クリックで解除)",
                 StatusHit::Indent => "インデント設定(タブ幅・スペース/タブの切り替え・一括変換)",
                 StatusHit::MacroRec => "キーマクロ記録中(クリックまたは Ctrl+Shift+R で記録終了)",
+                StatusHit::Split => "画面分割(左右・上下・解除・同期スクロール)",
                 StatusHit::More => "幅が足りず隠れている項目",
                 StatusHit::Lang => "言語(クリックで手動切り替え)",
                 StatusHit::Encoding | StatusHit::Eol => return None,

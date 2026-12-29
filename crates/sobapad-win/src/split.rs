@@ -8,6 +8,8 @@ use windows::Win32::Graphics::DirectWrite::*;
 
 use crate::app::App;
 use crate::gfx::{Pal, rgb};
+use crate::layout::RowRef;
+use crate::syntax::Group;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum SplitMode {
@@ -20,8 +22,6 @@ pub enum SplitMode {
 #[derive(Default)]
 pub struct SplitState {
     pub mode: SplitMode,
-    /// 副ペインに表示する文書 ID。None のときは現在アクティブな文書を表示する(同一ファイル分割)
-    pub doc_id: Option<u32>,
     /// 副ペインの先頭表示行
     pub top: usize,
     /// 副ペインにフォーカスがあるか
@@ -33,6 +33,8 @@ pub struct SplitState {
     pub dragging: bool,
     /// 主ペインと副ペインのスクロールを同期するか
     pub sync_scroll: bool,
+    /// 副ペインを Markdown プレビュー表示にするか(左右・上下どちらでも有効)
+    pub md_preview: bool,
 }
 
 impl SplitState {
@@ -58,8 +60,183 @@ impl R {
     }
 }
 
+struct SplitHdrBtns {
+    md_toggle: Option<(f32, f32)>,
+    sync: (f32, f32),
+    close: (f32, f32),
+}
+
 impl App {
     // ---- 画面分割 ----
+
+    /// Markdown 文書のとき主ペイン上部に表示するヘッダバーの高さ(未分割・分割共通)
+    pub fn main_split_hdr_h(&self) -> f32 {
+        if self.doc().lang_name() == "Markdown" {
+            26.0 * self.g.scale
+        } else {
+            0.0
+        }
+    }
+
+    fn main_split_hdr_rect(&self) -> Option<R> {
+        let h = self.main_split_hdr_h();
+        if h <= 0.0 {
+            return None;
+        }
+        let top = self.ed_top() - h;
+        Some(R(self.ed_left(), top, self.ed_right(), self.ed_top()))
+    }
+
+    fn main_split_md_btn(&self, r: R) -> Option<(f32, f32)> {
+        if self.doc().lang_name() != "Markdown" {
+            return None;
+        }
+        let sc = self.g.scale;
+        let pad_x = 8.0 * sc;
+        let w = self.ui_width("編集 | 閲覧") + pad_x * 2.0;
+        let right = r.2 - 8.0 * sc;
+        Some((right - w, right))
+    }
+
+    /// 主ペイン分割ヘッダのクリック処理
+    pub fn main_split_hdr_click(&mut self, x: f32, y: f32) -> bool {
+        let Some(r) = self.main_split_hdr_rect() else {
+            return false;
+        };
+        if !r.has(x, y) {
+            return false;
+        }
+        if let Some((x0, x1)) = self.main_split_md_btn(r)
+            && x >= x0
+            && x < x1
+        {
+            self.toggle_md_view();
+            return true;
+        }
+        self.split.focus = false;
+        self.invalidate();
+        true
+    }
+
+    /// 分割中の主ペイン上部ヘッダを描画する(副ペインヘッダと対称なデザイン)
+    pub fn draw_main_split_header(&self, rt: &ID2D1HwndRenderTarget, p: &Pal) {
+        let Some(r) = self.main_split_hdr_rect() else {
+            return;
+        };
+        let sc = self.g.scale;
+        let hdr_h = r.3 - r.1;
+        let focused = !self.split_active_focus();
+        let br = |c: u32, a: f32| unsafe { rt.CreateSolidColorBrush(&rgb(c, a), None).unwrap() };
+        let (b_bg, b_surf, b_border, b_muted, b_accent, b_accent_bg) = (
+            br(p.bg, 1.0),
+            br(p.surface, 1.0),
+            br(p.border, 1.0),
+            br(p.muted, 1.0),
+            br(p.accent, 1.0),
+            br(p.accent, 0.16),
+        );
+        let md_on = self.md_active();
+        unsafe {
+            rt.PushAxisAlignedClip(&r.d2d(), D2D1_ANTIALIAS_MODE_ALIASED);
+            rt.FillRectangle(&r.d2d(), &b_bg);
+            if focused && self.split.mode != SplitMode::Off {
+                rt.FillRectangle(
+                    &D2D_RECT_F {
+                        left: r.0,
+                        top: r.1,
+                        right: r.2,
+                        bottom: r.1 + 2.0 * sc,
+                    },
+                    &b_accent,
+                );
+            }
+            rt.FillRectangle(
+                &D2D_RECT_F {
+                    left: r.0,
+                    top: r.3 - 1.0,
+                    right: r.2,
+                    bottom: r.3,
+                },
+                &b_border,
+            );
+            let yc = r.1 + hdr_h / 2.0;
+            let pad_x = 8.0 * sc;
+            let md_btn = self.main_split_md_btn(r);
+            if let Some(b) = md_btn {
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: b.0,
+                        top: r.1 + 3.0 * sc,
+                        right: b.1,
+                        bottom: r.3 - 3.0 * sc,
+                    },
+                    radiusX: 4.0 * sc,
+                    radiusY: 4.0 * sc,
+                };
+                rt.FillRoundedRectangle(&rr, if md_on { &b_accent_bg } else { &b_surf });
+                rt.DrawRoundedRectangle(&rr, if md_on { &b_accent } else { &b_border }, 1.0, None);
+                let mut cx = b.0 + pad_x;
+                let (b_ed, b_vw) = if md_on {
+                    (&b_muted, &b_accent)
+                } else {
+                    (&b_accent, &b_muted)
+                };
+                self.ui_text(rt, "編集", cx, yc, b_ed);
+                cx += self.ui_width("編集") + 4.0 * sc;
+                self.ui_text(rt, "|", cx, yc, &b_muted);
+                cx += self.ui_width("|") + 4.0 * sc;
+                self.ui_text(rt, "閲覧", cx, yc, b_vw);
+            }
+            rt.PopAxisAlignedClip();
+        }
+    }
+
+    /// 副ペインで Markdown プレビューが表示中か(左右・上下どちらでも動作、主ペインとは独立)
+    pub fn md_split_active(&self) -> bool {
+        self.split.mode != SplitMode::Off
+            && self.split.md_preview
+            && self.doc().lang_name() == "Markdown"
+            && self.doc().len_chars() <= crate::mdview::MAX_CHARS
+    }
+
+    /// 副ペインの Markdown プレビュー本文矩形(ヘッダ直下)
+    pub(crate) fn split_md_body_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        if !self.md_split_active() {
+            return None;
+        }
+        let r = self.split_rect()?;
+        let hdr_h = 26.0 * self.g.scale;
+        let left = if self.split.mode == SplitMode::Right {
+            r.0 + 1.0
+        } else {
+            r.0
+        };
+        Some((left, r.1 + hdr_h, r.2, r.3))
+    }
+
+    /// 副ペインの Markdown プレビュー表示をトグルする
+    pub fn split_toggle_md_preview(&mut self) {
+        if self.split.mode == SplitMode::Off {
+            return;
+        }
+        if self.doc().lang_name() != "Markdown" {
+            self.flash("Markdown の文書でプレビュー表示できます");
+            return;
+        }
+        if self.doc().len_chars() > crate::mdview::MAX_CHARS {
+            self.flash("文書が大きいため、プレビュー表示にできません");
+            return;
+        }
+        if self.md_split_active() {
+            self.split.md_preview = false;
+        } else {
+            self.split.md_preview = true;
+            self.split.focus = false;
+            self.split.dragging = false;
+            self.doc().md_goto.set(Some(self.doc().top));
+        }
+        self.invalidate();
+    }
 
     /// 左右分割時の副ペイン幅
     pub fn split_right_w(&self) -> f32 {
@@ -75,7 +252,8 @@ impl App {
     pub fn split_bottom_h(&self) -> f32 {
         if self.split.mode == SplitMode::Bottom {
             let avail =
-                (self.client_height() - self.g.bot_px - self.fif_h() - self.ed_top()).max(120.0);
+                (self.client_height() - self.g.bot_px - self.bottom_panel_h() - self.ed_top())
+                    .max(120.0);
             (avail * 0.48).max(100.0 * self.g.scale)
         } else {
             0.0
@@ -92,12 +270,12 @@ impl App {
                     x0,
                     self.g.top_px,
                     x1,
-                    self.client_height() - self.g.bot_px - self.fif_h(),
+                    self.client_height() - self.g.bot_px - self.bottom_panel_h(),
                 ))
             }
             SplitMode::Bottom => {
                 let y0 = self.work_bottom();
-                let y1 = self.client_height() - self.g.bot_px - self.fif_h();
+                let y1 = self.client_height() - self.g.bot_px - self.bottom_panel_h();
                 Some(R(
                     self.ed_left(),
                     y0,
@@ -108,24 +286,19 @@ impl App {
         }
     }
 
-    /// 副ペインに表示するタブのインデックス
+    /// 副ペインに表示するタブのインデックス(常に現在のアクティブタブと一致)
     fn split_doc_index(&self) -> usize {
-        if let Some(id) = self.split.doc_id
-            && let Some(i) = self.docs.iter().position(|d| d.id == id)
-        {
-            return i;
-        }
         self.active
     }
 
     /// 副ペインが表示中で、かつフォーカスを持っているか
     pub fn split_active_focus(&self) -> bool {
-        self.split.mode != SplitMode::Off && self.split.focus
+        self.split.mode != SplitMode::Off && !self.md_split_active() && self.split.focus
     }
 
     /// 副ペインのフォーカスを主ペインと切り替える(F6)
     pub fn split_toggle_focus(&mut self) {
-        if self.split.mode == SplitMode::Off {
+        if self.split.mode == SplitMode::Off || self.md_split_active() {
             return;
         }
         self.split.focus = !self.split.focus;
@@ -150,6 +323,10 @@ impl App {
         if self.split.mode == SplitMode::Off || !self.split.sync_scroll {
             return;
         }
+        if self.md_split_active() {
+            self.doc().md_goto.set(Some(self.doc().top));
+            return;
+        }
         let idx = self.split_doc_index();
         let max = self.docs[idx].line_count().saturating_sub(1);
         self.split.top = (self.split.top as isize + delta).clamp(0, max as isize) as usize;
@@ -158,45 +335,48 @@ impl App {
     pub fn set_split(&mut self, mode: SplitMode) {
         if self.split.mode == mode && mode != SplitMode::Off {
             self.split.mode = SplitMode::Off;
-            self.split.doc_id = None;
             self.split.focus = false;
             self.split.dragging = false;
+            self.split.md_preview = false;
         } else {
             self.split.mode = mode;
             if mode == SplitMode::Off {
-                self.split.doc_id = None;
                 self.split.focus = false;
                 self.split.dragging = false;
+                self.split.md_preview = false;
             } else {
-                // 他にタブがあれば次のタブを、1 つだけなら同一タブを表示
-                if self.docs.len() > 1 {
-                    let other = (self.active + 1) % self.docs.len();
-                    self.split.doc_id = Some(self.docs[other].id);
-                } else {
-                    self.split.doc_id = None;
-                }
-                let idx = self.split_doc_index();
-                self.split.top = self.docs[idx].top;
-                self.split.caret = self.docs[idx].caret;
-                self.split.anchor = self.docs[idx].anchor;
-                self.split.focus = false;
+                self.split_sync_to_active_tab();
             }
         }
         self.reveal();
     }
 
-    pub fn split_cycle_doc(&mut self) {
-        if self.docs.len() <= 1 {
-            self.split.doc_id = None;
-            return;
+    /// 現在のアクティブタブに合わせて副ペインの表示状態を整える(分割開始時・タブ切替時)
+    pub fn split_on_tab_switch(&mut self) {
+        if self.split.mode != SplitMode::Off {
+            self.split_sync_to_active_tab();
         }
-        let cur = self.split_doc_index();
-        let next = (cur + 1) % self.docs.len();
-        self.split.doc_id = Some(self.docs[next].id);
-        self.split.top = self.docs[next].top;
-        self.split.caret = self.docs[next].caret;
-        self.split.anchor = self.docs[next].anchor;
-        self.invalidate();
+    }
+
+    fn split_sync_to_active_tab(&mut self) {
+        let is_md = self.doc().lang_name() == "Markdown"
+            && self.doc().len_chars() <= crate::mdview::MAX_CHARS;
+        if is_md && !self.md_active() {
+            self.split.md_preview = true;
+            self.split.focus = false;
+            self.doc().md_goto.set(Some(self.doc().top));
+        } else {
+            self.split.md_preview = false;
+            self.split.focus = is_md && self.md_active();
+        }
+        let (top, caret, anchor) = {
+            let d = self.doc();
+            (d.top, d.caret, d.anchor)
+        };
+        self.split.top = top;
+        self.split.caret = caret;
+        self.split.anchor = anchor;
+        self.split.dragging = false;
     }
 
     fn split_visible_lines(&self) -> usize {
@@ -223,24 +403,69 @@ impl App {
         self.invalidate();
     }
 
+    /// 副ペインに表示される折り返し後の表示行一覧(主ペインの折り返し設定・キャッシュを共有)
+    fn split_visible_rows(&self) -> Vec<RowRef> {
+        let Some(r) = self.split_rect() else {
+            return Vec::new();
+        };
+        let hdr_h = 26.0 * self.g.scale;
+        let body_top = r.1 + hdr_h;
+        let lh = self.g.lh.max(1.0);
+        let d = self.doc();
+        let line_count = d.line_count();
+        let mut out = Vec::new();
+        let mut y = body_top;
+        let mut line = self.split.top.min(line_count.saturating_sub(1));
+        while y < r.3 && line < line_count {
+            let parts = self.rows(line);
+            let n = parts.len();
+            for (idx, range) in parts.into_iter().enumerate() {
+                if y >= r.3 {
+                    break;
+                }
+                out.push(RowRef {
+                    line,
+                    idx,
+                    range,
+                    last: idx + 1 == n,
+                    y,
+                });
+                y += lh;
+            }
+            line += 1;
+        }
+        out
+    }
+
     fn split_hit(&self, x: f32, y: f32) -> usize {
         let Some(r) = self.split_rect() else {
             return 0;
         };
+        let rows = self.split_visible_rows();
+        if rows.is_empty() {
+            return 0;
+        }
         let sc = self.g.scale;
-        let hdr_h = 26.0 * sc;
-        let idx = self.split_doc_index();
-        let d = &self.docs[idx];
-        let line = (self.split.top + ((y - (r.1 + hdr_h)).max(0.0) / self.g.lh.max(1.0)) as usize)
-            .min(d.line_count().saturating_sub(1));
+        let d = self.doc();
+        let row = rows
+            .iter()
+            .find(|rr| y >= rr.y && y < rr.y + self.g.lh)
+            .unwrap_or_else(|| {
+                if y < rows[0].y {
+                    &rows[0]
+                } else {
+                    &rows[rows.len() - 1]
+                }
+            });
         let digits = d.line_count().to_string().len().max(2) as f32;
         let gut_w = digits * self.g.cw + 16.0 * sc;
         let tx = r.0 + gut_w + 6.0 * sc;
         let text: String = d
             .rope
-            .line(line)
+            .line(row.line)
             .chars()
-            .take(d.line_len(line).min(400))
+            .skip(row.range.0)
+            .take(row.range.1.saturating_sub(row.range.0))
             .collect();
         let col = if x <= tx || text.is_empty() {
             0
@@ -268,7 +493,7 @@ impl App {
             }
             chars
         };
-        d.lc_to_pos(line, col)
+        d.lc_to_pos(row.line, row.range.0 + col)
     }
 
     pub fn split_wheel(&mut self, rows: isize) -> bool {
@@ -277,6 +502,10 @@ impl App {
         };
         if !r.has(self.mouse.0, self.mouse.1) {
             return false;
+        }
+        if self.md_split_active() {
+            self.md_scroll_by(rows as f32 * 24.0 * self.g.scale);
+            return true;
         }
         let idx = self.split_doc_index();
         let max = self.docs[idx].line_count().saturating_sub(1);
@@ -291,6 +520,40 @@ impl App {
         true
     }
 
+    /// 副ペインヘッダ内のボタン配置(描画とクリック判定で共通使用)
+    fn split_hdr_layout(&self, r: R) -> SplitHdrBtns {
+        let sc = self.g.scale;
+        let d = self.doc();
+        let gap = 6.0 * sc;
+        let pad_x = 8.0 * sc;
+        let mut right = r.2 - 6.0 * sc;
+
+        // × ボタン
+        let close_w = 22.0 * sc;
+        let close = (right - close_w, right);
+        right = close.0 - gap;
+
+        // 同期ボタン
+        let sync_w = self.ui_width("同期") + pad_x * 2.0;
+        let sync = (right - sync_w, right);
+        right = sync.0 - gap;
+
+        // Markdown 文書表示中のみ「編集 | 閲覧」トグル
+        let md_toggle = if d.lang_name() == "Markdown" {
+            let w = self.ui_width("編集 | 閲覧") + pad_x * 2.0;
+            let b = (right - w, right);
+            Some(b)
+        } else {
+            None
+        };
+
+        SplitHdrBtns {
+            md_toggle,
+            sync,
+            close,
+        }
+    }
+
     pub fn split_click(&mut self, x: f32, y: f32, shift: bool) -> bool {
         let Some(r) = self.split_rect() else {
             return false;
@@ -301,30 +564,28 @@ impl App {
         let sc = self.g.scale;
         let hdr_h = 26.0 * sc;
         if y < r.1 + hdr_h {
-            // 右端 × で分割解除
-            if x >= r.2 - 28.0 * sc {
+            let btns = self.split_hdr_layout(r);
+            let in_x = |b: (f32, f32)| x >= b.0 && x < b.1;
+            if in_x(btns.close) {
                 self.set_split(SplitMode::Off);
                 return true;
             }
-            // 「切替」で次のタブへ
-            if x >= r.2 - 76.0 * sc {
-                self.split_cycle_doc();
-                return true;
-            }
-            // 「比較」で主ペインと副ペインを比較
-            if x >= r.2 - 124.0 * sc {
-                let idx = self.split_doc_index();
-                self.compare_with_tab(idx);
-                return true;
-            }
-            // 「同期」で同期スクロール切替
-            if x >= r.2 - 178.0 * sc {
+            if in_x(btns.sync) {
                 self.split_toggle_sync();
                 return true;
             }
-            self.split.focus = true;
-            self.invalidate();
+            if btns.md_toggle.is_some_and(in_x) {
+                self.split_toggle_md_preview();
+                return true;
+            }
+            if !self.md_split_active() {
+                self.split.focus = true;
+                self.invalidate();
+            }
             return true;
+        }
+        if self.md_split_active() {
+            return self.md_click(x, y);
         }
         // 本文クリック: 副ペインにフォーカスを移し、直接編集できる位置へカーソルを置く
         self.find.focus = crate::find::Focus::Editor;
@@ -546,15 +807,39 @@ impl App {
         true
     }
 
-    pub fn draw_split(&self, rt: &ID2D1HwndRenderTarget, p: &Pal) {
+    /// 副ペインで見えている行範囲の構文ハイライトを取得する
+    pub fn split_visible_highlights(&mut self) -> Vec<(usize, usize, Group)> {
+        if self.split.mode == SplitMode::Off || self.md_split_active() {
+            return Vec::new();
+        }
+        let rows = self.split_visible_rows();
+        let mut out = Vec::new();
+        for row in &rows {
+            let ls = self.doc().rope.line_to_char(row.line);
+            out.extend(
+                self.doc_mut()
+                    .syntax_highlights(ls + row.range.0, ls + row.range.1),
+            );
+        }
+        out
+    }
+
+    pub fn draw_split(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        p: &Pal,
+        hl: &[(usize, usize, Group)],
+        syn_brushes: &[ID2D1SolidColorBrush],
+    ) {
         let Some(r) = self.split_rect() else {
             return;
         };
+        let md_preview = self.md_split_active();
         let sc = self.g.scale;
         let hdr_h = 26.0 * sc;
         let idx = self.split_doc_index();
         let d = &self.docs[idx];
-        let focused = self.split.focus;
+        let focused = self.split.focus && !md_preview;
         let br = |c: u32, a: f32| unsafe { rt.CreateSolidColorBrush(&rgb(c, a), None).unwrap() };
         let (b_bg, b_surf, b_border, b_text, b_muted, b_accent) = (
             br(p.bg, 1.0),
@@ -606,24 +891,48 @@ impl App {
                 &b_border,
             );
             let yc = r.1 + hdr_h / 2.0;
-            let suffix = if idx == self.active { " (同一)" } else { "" };
-            let dirty = if d.dirty { "● " } else { "" };
-            let title = format!("{dirty}{}{suffix}", d.title());
-            self.ui_text(
-                rt,
-                &title,
-                r.0 + 10.0 * sc,
-                yc,
-                if focused { &b_text } else { &b_muted },
-            );
-            self.ui_text(
-                rt,
-                if self.split.sync_scroll {
-                    "同期ON"
+            let btns = self.split_hdr_layout(r);
+            let pad_x = 8.0 * sc;
+            let pill_top = r.1 + 3.0 * sc;
+            let pill_bot = r.1 + hdr_h - 3.0 * sc;
+            let b_accent_bg = br(p.accent, 0.16);
+            let draw_pill = |b: (f32, f32), active: bool| {
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: b.0,
+                        top: pill_top,
+                        right: b.1,
+                        bottom: pill_bot,
+                    },
+                    radiusX: 4.0 * sc,
+                    radiusY: 4.0 * sc,
+                };
+                rt.FillRoundedRectangle(&rr, if active { &b_accent_bg } else { &b_surf });
+                rt.DrawRoundedRectangle(&rr, if active { &b_accent } else { &b_border }, 1.0, None);
+            };
+
+            // Markdown 時: 編集 | 閲覧 ピル
+            if let Some(b) = btns.md_toggle {
+                draw_pill(b, md_preview);
+                let mut cx = b.0 + pad_x;
+                let (b_ed, b_vw) = if md_preview {
+                    (&b_muted, &b_accent)
                 } else {
-                    "同期"
-                },
-                r.2 - 172.0 * sc,
+                    (&b_accent, &b_muted)
+                };
+                self.ui_text(rt, "編集", cx, yc, b_ed);
+                cx += self.ui_width("編集") + 4.0 * sc;
+                self.ui_text(rt, "|", cx, yc, &b_muted);
+                cx += self.ui_width("|") + 4.0 * sc;
+                self.ui_text(rt, "閲覧", cx, yc, b_vw);
+            }
+
+            // 同期ボタン(ON 時はアクセントピル)
+            draw_pill(btns.sync, self.split.sync_scroll);
+            self.ui_text(
+                rt,
+                "同期",
+                btns.sync.0 + pad_x,
                 yc,
                 if self.split.sync_scroll {
                     &b_accent
@@ -631,22 +940,57 @@ impl App {
                     &b_muted
                 },
             );
-            self.ui_text(rt, "比較", r.2 - 116.0 * sc, yc, &b_muted);
-            self.ui_text(rt, "切替", r.2 - 68.0 * sc, yc, &b_muted);
-            self.ui_text(rt, "\u{00d7}", r.2 - 20.0 * sc, yc, &b_muted);
 
-            // 本文
-            let body_top = r.1 + hdr_h;
+            // × ボタン
+            let xw = self.ui_width("\u{00d7}");
+            self.ui_text(
+                rt,
+                "\u{00d7}",
+                (btns.close.0 + btns.close.1 - xw) / 2.0,
+                yc,
+                &b_muted,
+            );
+
+            if md_preview {
+                // 分割境界線を描いてクリップを外してから、既存の draw_md へ描画を委譲
+                if self.split.mode == SplitMode::Right {
+                    rt.FillRectangle(
+                        &D2D_RECT_F {
+                            left: r.0,
+                            top: r.1,
+                            right: r.0 + 1.0,
+                            bottom: r.3,
+                        },
+                        &b_border,
+                    );
+                } else {
+                    rt.FillRectangle(
+                        &D2D_RECT_F {
+                            left: r.0,
+                            top: r.1,
+                            right: r.2,
+                            bottom: r.1 + 1.0,
+                        },
+                        &b_border,
+                    );
+                }
+                rt.PopAxisAlignedClip();
+                if let Some(body) = self.split_md_body_rect() {
+                    self.draw_md_in(rt, p, body);
+                }
+                return;
+            }
+
+            // 本文(主ペインの折り返し・空白/改行/制御文字可視化・インデントガイドを引き継ぐ)
             let digits = d.line_count().to_string().len().max(2) as f32;
             let gut_w = digits * self.g.cw + 16.0 * sc;
             let tx = r.0 + gut_w + 6.0 * sc;
-            let vis = (((r.3 - body_top) / self.g.lh.max(1.0)).ceil() as usize).max(1);
-            for i in 0..vis {
-                let line = self.split.top + i;
-                if line >= d.line_count() {
-                    break;
-                }
-                let y = body_top + i as f32 * self.g.lh;
+            let b_guide = br(p.border, 0.45);
+            let indent_w = d.tab_size.clamp(1, 16) as usize;
+            let rows = self.split_visible_rows();
+            for row in &rows {
+                let line = row.line;
+                let y = row.y;
                 if focused && line == cl && sa == sb {
                     rt.FillRectangle(
                         &D2D_RECT_F {
@@ -658,41 +1002,105 @@ impl App {
                         &b_active_line,
                     );
                 }
-                let num = (line + 1).to_string();
-                let u_num: Vec<u16> = num.encode_utf16().collect();
-                rt.DrawText(
-                    &u_num,
-                    &fmt,
-                    &D2D_RECT_F {
-                        left: r.0 + 4.0 * sc,
-                        top: y + self.g.ty,
-                        right: r.0 + gut_w - 6.0 * sc,
-                        bottom: y + self.g.lh,
-                    },
-                    if focused && line == cl {
-                        &b_text
-                    } else {
-                        &b_muted
-                    },
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                    DWRITE_MEASURING_MODE_NATURAL,
-                );
-                let mut text: String = d
+                if row.idx == 0 {
+                    let num = (line + 1).to_string();
+                    let u_num: Vec<u16> = num.encode_utf16().collect();
+                    rt.DrawText(
+                        &u_num,
+                        &fmt,
+                        &D2D_RECT_F {
+                            left: r.0 + 4.0 * sc,
+                            top: y + self.g.ty,
+                            right: r.0 + gut_w - 6.0 * sc,
+                            bottom: y + self.g.lh,
+                        },
+                        if focused && line == cl {
+                            &b_text
+                        } else {
+                            &b_muted
+                        },
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                }
+                // インデントガイド
+                if row.idx == 0 && indent_w >= 2 {
+                    let mut cols = 0usize;
+                    for c in d.rope.line(line).chars() {
+                        if c == ' ' {
+                            cols += 1;
+                        } else if c == '\t' {
+                            cols += indent_w - (cols % indent_w);
+                        } else {
+                            break;
+                        }
+                    }
+                    let mut k = indent_w;
+                    while k <= cols {
+                        let gx = tx + k as f32 * self.g.cw;
+                        if gx < r.2 {
+                            rt.FillRectangle(
+                                &D2D_RECT_F {
+                                    left: gx,
+                                    top: y,
+                                    right: gx + 1.0,
+                                    bottom: y + self.g.lh,
+                                },
+                                &b_guide,
+                            );
+                        }
+                        k += indent_w;
+                    }
+                }
+                let plain: String = d
                     .rope
                     .line(line)
                     .chars()
-                    .take(d.line_len(line).min(400))
+                    .skip(row.range.0)
+                    .take(row.range.1.saturating_sub(row.range.0))
                     .collect();
-                // 副ペインにフォーカスがあり IME 変換中ならカーソル位置へ差し込む
-                if focused && line == cl && !self.comp.is_empty() {
+                let mut text = plain.clone();
+                // 副ペインにフォーカスがあり IME 変換中ならこの表示行内のカーソル位置へ差し込む
+                let caret_in_row = focused
+                    && line == cl
+                    && cc >= row.range.0
+                    && (cc < row.range.1 || (row.last && cc == row.range.1));
+                let has_comp = caret_in_row && !self.comp.is_empty();
+                if has_comp {
+                    let local_cc = cc - row.range.0;
                     let at = text
                         .char_indices()
-                        .nth(cc)
+                        .nth(local_cc)
                         .map(|(k, _)| k)
                         .unwrap_or(text.len());
                     text.insert_str(at, &self.comp);
                 }
                 let layout = self.layout(&text);
+                // 構文ハイライト(主ペインと同じ配色・装飾を可視行へ適用)
+                let ls = d.rope.line_to_char(line);
+                if !has_comp && !plain.is_empty() && !hl.is_empty() {
+                    for (s0, len, group) in self.row_spans(hl, ls, row.range, &plain) {
+                        let range = DWRITE_TEXT_RANGE {
+                            startPosition: s0,
+                            length: len,
+                        };
+                        if let Some(br) = syn_brushes.get(group.index()) {
+                            let _ = layout.SetDrawingEffect(br, range);
+                        }
+                        match group {
+                            Group::Comment | Group::Emph => {
+                                let _ = layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range);
+                            }
+                            Group::Heading | Group::Strong => {
+                                let _ = layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
+                            }
+                            Group::Link => {
+                                let _ = layout.SetUnderline(true, range);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let x_of = |c_idx: usize| -> f32 {
                     let u16_pos: u32 = text.chars().take(c_idx).map(|c| c.len_utf16() as u32).sum();
                     let (mut px, mut py) = (0.0f32, 0.0f32);
@@ -701,14 +1109,13 @@ impl App {
                     px
                 };
                 // 選択範囲ハイライト
-                let ls = d.rope.line_to_char(line);
-                let le = ls + d.line_len(line);
-                if sb > ls && sa <= le && sa != sb {
-                    let c0 = sa.saturating_sub(ls);
-                    let c1 = sb.min(le).saturating_sub(ls);
+                let (row_a, row_b) = (ls + row.range.0, ls + row.range.1);
+                if sb > row_a && sa <= row_b && sa != sb {
+                    let c0 = sa.max(row_a) - row_a;
+                    let c1 = sb.min(row_b) - row_a;
                     let x0 = tx + x_of(c0);
                     let mut x1 = tx + x_of(c1);
-                    if sb > le {
+                    if row.last && sb > row_b {
                         x1 += self.g.cw;
                     }
                     rt.FillRectangle(
@@ -722,15 +1129,20 @@ impl App {
                     );
                 }
                 rt.DrawTextLayout(
-                    windows_numerics::Vector2 { X: tx, Y: y },
+                    windows_numerics::Vector2 {
+                        X: tx,
+                        Y: y + self.g.ty,
+                    },
                     &layout,
                     &b_text,
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
+                // 空白・タブ・改行・制御文字の可視化(主ペインと共通の draw_marks を再利用)
+                self.draw_marks(rt, row, y, tx, (&plain, &text), p);
                 // キャレット描画
-                if focused && line == cl {
+                if caret_in_row {
                     let cur_chars = self.comp.chars().take(self.comp_cur).count();
-                    let cx = tx + x_of(cc + cur_chars);
+                    let cx = tx + x_of((cc - row.range.0) + cur_chars);
                     rt.FillRectangle(
                         &D2D_RECT_F {
                             left: cx,

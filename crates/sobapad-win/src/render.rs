@@ -182,7 +182,7 @@ impl App {
     }
 
     /// 表示行 `range` に掛かるハイライトを、行内の UTF-16 位置 (開始, 長さ, グループ) にする
-    fn row_spans(
+    pub(crate) fn row_spans(
         &self,
         hl: &[(usize, usize, Group)],
         line_start: usize,
@@ -216,6 +216,7 @@ impl App {
     pub fn draw(&mut self) {
         self.g.ensure(self.hwnd);
         let hl = self.visible_highlights();
+        let split_hl = self.split_visible_highlights();
         self.update_outline();
         let g = self.g.clone();
         let (rt, fmt) = (g.rt.clone().unwrap(), g.fmt.clone().unwrap());
@@ -838,8 +839,10 @@ impl App {
                 &b_border,
             );
 
-            self.draw_split(&rt, &p);
+            self.draw_main_split_header(&rt, &p);
+            self.draw_split(&rt, &p, &split_hl, &syn_brushes);
             self.draw_fif(&rt, &p);
+            self.draw_compare(&rt, &p);
             self.draw_sidebar(&rt, &p);
             self.draw_outline(&rt, &p);
 
@@ -948,6 +951,12 @@ impl App {
             } else {
                 format!("Tb:{}", d.tab_size)
             };
+            let (split_label, split_short) = match self.split.mode {
+                crate::split::SplitMode::Off => ("分割", "分割"),
+                crate::split::SplitMode::Right => ("分割(左右)", "左右"),
+                crate::split::SplitMode::Bottom => ("分割(上下)", "上下"),
+            };
+            // 左(状態)グループと右(操作)グループを明示的に分けて組み立てる
             let mut entries: Vec<Entry> = vec![
                 Entry::new(
                     &format!("行 {}, 桁 {}", cl + 1, cc + 1),
@@ -960,36 +969,38 @@ impl App {
                 tag(&indent_full, &indent_short, StatusHit::Indent, 8),
                 tag(&enc, &enc, StatusHit::Encoding, 0),
                 tag(eol, eol, StatusHit::Eol, 0),
-                tag(&wrap_label, &wrap_short, StatusHit::Wrap, 8),
-                tag("¶ 表示", "¶", StatusHit::Marks, 5),
-                tag("補助", "補助", StatusHit::Assist, 2),
-                tag("Aa フォント", "Aa", StatusHit::Font, 4),
-                tag("配色", "配色", StatusHit::Theme, 3),
-                tag("ファイル", "ファイル", StatusHit::Sidebar, 6),
-                tag("目次", "目次", StatusHit::Outline, 7),
-                tag(&top_label, "手前", StatusHit::Top, 1),
-                settings_e,
             ];
-            if d.lang_name() == "Markdown" {
-                // 「編集 | 閲覧」を並べ、現在の側を強調する(切り替え先だけを出すと現状と読み違える)。
-                // 狭いときは現在のモード名だけ
-                let (full, short) = crate::statusbar::md_mode_labels(md_on);
-                entries.insert(5, tag(&full, short, StatusHit::MdView, 6));
-            }
             if let Some(ts) = d.tail.as_ref() {
                 let (full, short) = if ts.missing {
                     ("追従中(消失)", "追従")
                 } else {
                     ("追従中(tail)", "追従")
                 };
-                entries.insert(5, tag(full, short, StatusHit::Tail, 0));
+                entries.push(tag(full, short, StatusHit::Tail, 0));
             }
             if self.keymacro.recording {
-                entries.insert(5, tag("● マクロ記録中", "● 記録", StatusHit::MacroRec, 0));
+                entries.push(tag("● マクロ記録中", "● 記録", StatusHit::MacroRec, 0));
             }
-            for e in entries.iter_mut().take(6) {
-                e.left = true; // 先頭 6 件(位置・文字数・言語・インデント・文字コード・改行)が「状態」グループ
+            for e in &mut entries {
+                e.left = true;
             }
+            // 右(操作)グループ: 変更頻度の低い 補助/配色/フォント は低い hide 優先度にして狭いときに先に畳む
+            entries.extend([
+                // レイアウト系
+                tag(split_label, split_short, StatusHit::Split, 9),
+                tag("ファイル", "ファイル", StatusHit::Sidebar, 7),
+                tag("目次", "目次", StatusHit::Outline, 8),
+                // テキスト表示系
+                tag(&wrap_label, &wrap_short, StatusHit::Wrap, 10),
+                tag("¶ 表示", "¶", StatusHit::Marks, 5),
+                // 補助・見た目系(狭い幅では先に ⋯ へ畳む)
+                tag("補助", "補助", StatusHit::Assist, 1),
+                tag("Aa フォント", "Aa", StatusHit::Font, 3),
+                tag("配色", "配色", StatusHit::Theme, 2),
+                // ウィンドウ・設定(右端固定)
+                tag(&top_label, "手前", StatusHit::Top, 4),
+                settings_e,
+            ]);
             let gap = 16.0 * sc;
             // 状態(左)と操作(右)の間に最低 24px の余白を残す
             let avail = size.width - 24.0 * sc - 24.0 * sc;
@@ -1001,13 +1012,7 @@ impl App {
                 .iter()
                 .map(|&i| {
                     let hit = entries[i].hit.unwrap();
-                    // 「⋯」メニューでは強調で現状を示せないので、操作として書く
-                    let label = if hit == StatusHit::MdView {
-                        crate::statusbar::md_switch_label(md_on).to_string()
-                    } else {
-                        entries[i].full.clone()
-                    };
-                    (label, hit)
+                    (entries[i].full.clone(), hit)
                 })
                 .collect();
             let hidden = &pl.hidden;
@@ -1044,35 +1049,13 @@ impl App {
                 if let Some(h) = e.hit {
                     hits.push((x - 8.0 * sc, x + w + 8.0 * sc, h));
                 }
-                if e.hit == Some(StatusHit::MdView) {
-                    use crate::statusbar::{MD_EDIT, MD_SEP, MD_VIEW};
-                    if pl.short_of(e) {
-                        self.ui_text(&rt, it, x, yc, &b_accent);
-                        continue;
-                    }
-                    // 現在の側はアクセント色。もう一方は薄色で、ホバー中は本文色(押すとそちらへ切り替わる)
-                    let hovered = matches!(self.hover, Hover::Status(StatusHit::MdView));
-                    let other = if hovered { &b_text } else { &b_muted };
-                    let (b_edit, b_view) = if md_on {
-                        (other, &b_accent)
-                    } else {
-                        (&b_accent, other)
-                    };
-                    // 末尾の空白は幅に入らないので、区切りと右側は右端から位置を決める
-                    let view_x = x + w - self.ui_width(MD_VIEW);
-                    let sep = MD_SEP.trim();
-                    let sep_x = x + self.ui_width(&format!("{MD_EDIT}{}", MD_SEP.trim_end()))
-                        - self.ui_width(sep);
-                    self.ui_text(&rt, MD_EDIT, x, yc, b_edit);
-                    self.ui_text(&rt, sep, sep_x, yc, &b_muted);
-                    self.ui_text(&rt, MD_VIEW, view_x, yc, b_view);
-                    continue;
-                }
                 let brush = if e.hit == Some(StatusHit::Eol) && mixed {
                     &b_red
                 } else if (it.starts_with('\u{b6}') && self.show_marks)
                     || (e.hit == Some(StatusHit::Top)
                         && (self.settings.always_on_top || self.settings.opacity < 100))
+                    || (e.hit == Some(StatusHit::Split)
+                        && self.split.mode != crate::split::SplitMode::Off)
                 {
                     &b_accent
                 } else if matches!((e.hit, self.hover), (Some(h), Hover::Status(k)) if h == k && k.is_active())
@@ -1112,7 +1095,7 @@ impl App {
                 self.ui_text(&rt, &self.msg, lx, yc, &b_text);
                 rt.PopAxisAlignedClip();
             }
-            if !self.palette.open && !self.sui.open && !self.hist.open && !self.compare.open {
+            if !self.palette.open && !self.sui.open && !self.hist.open {
                 self.draw_tooltip(&rt, &p);
             }
             self.draw_assist(&rt, &p);
@@ -1122,7 +1105,6 @@ impl App {
             self.draw_font_panel(&rt, &p);
             self.draw_shortcuts(&rt, &p);
             self.draw_history(&rt, &p);
-            self.draw_compare(&rt, &p);
             self.draw_palette(&rt, &p);
             self.draw_panel_bars(&rt, &p);
             if rt.EndDraw(None, None).is_err() {
