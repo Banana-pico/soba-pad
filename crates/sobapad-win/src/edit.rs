@@ -259,9 +259,15 @@ impl Doc {
     // ---- コメント・インデント ----
     /// コメントの切り替え。行コメントのある言語は行頭に、ブロックコメントだけの言語は選択(なければ行)を囲む。
     pub fn toggle_comment(&mut self) {
-        let Some((open, close)) = comment_tokens(self.syntax.as_ref().map(|s| s.lang)) else {
+        let custom = self.user_lang.as_ref().and_then(|u| u.line_comment.clone());
+        let (open_s, close): (String, &'static str) = if let Some(c) = custom {
+            (c, "")
+        } else if let Some((o, cl)) = comment_tokens(self.syntax.as_ref().map(|s| s.lang)) {
+            (o.to_string(), cl)
+        } else {
             return;
         };
+        let open = open_s.as_str();
         let mut reps: Vec<Replacement> = Vec::new();
         if close.is_empty() {
             for (a, b) in self.line_ranges() {
@@ -417,7 +423,12 @@ impl Doc {
 /// 言語のコメント記号 (開き, 閉じ)。閉じが空なら行コメント。コメントのない言語は None。
 fn comment_tokens(lang: Option<Lang>) -> Option<(&'static str, &'static str)> {
     Some(match lang? {
-        Lang::JavaScript | Lang::TypeScript | Lang::Tsx | Lang::Rust | Lang::Cpp => ("//", ""),
+        Lang::JavaScript
+        | Lang::TypeScript
+        | Lang::Tsx
+        | Lang::Rust
+        | Lang::Cpp
+        | Lang::Arduino => ("//", ""),
         Lang::Python | Lang::Yaml | Lang::Toml | Lang::PowerShell | Lang::Bash => ("#", ""),
         Lang::Sql => ("--", ""),
         Lang::Html | Lang::Xml | Lang::Markdown => ("<!--", "-->"),

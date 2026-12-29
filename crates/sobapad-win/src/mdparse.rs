@@ -301,6 +301,7 @@ pub fn lang_of_fence(name: &str) -> Option<Lang> {
         "python" | "py" => "py",
         "rust" | "rs" => "rs",
         "c" | "cpp" | "c++" | "h" => "cpp",
+        "arduino" | "ino" => "ino",
         "html" => "html",
         "css" => "css",
         "json" | "jsonc" => "json",

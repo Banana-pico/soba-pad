@@ -177,6 +177,7 @@ impl StatusHit {
 impl App {
     pub fn new(hwnd: HWND) -> App {
         let data_dir = data_dir();
+        let _ = crate::user_lang::reload(&data_dir);
         let settings = read_settings(&data_dir);
         let recent = read_recent(&data_dir);
         let themes = crate::theme::load_all(&data_dir);
@@ -637,7 +638,15 @@ impl App {
                 // 保存済みならその場所を初期表示にし、無題なら 1 行目からファイル名に使える名前を作る。
                 // 拡張子と「ファイルの種類」の既定は、判別した言語に合わせる(言語なしは .txt)
                 let lang = self.doc().lang();
-                let ext = lang.map_or("txt", |l| l.extension());
+                let u_ext = self
+                    .doc()
+                    .user_lang
+                    .as_ref()
+                    .and_then(|u| u.extension().map(str::to_string));
+                let ext = u_ext
+                    .as_deref()
+                    .or_else(|| lang.map(|l| l.extension()))
+                    .unwrap_or("txt");
                 let name = self
                     .doc()
                     .path
@@ -670,7 +679,11 @@ impl App {
         match self.doc_mut().save_as_with(&target, snap) {
             Ok(()) => {
                 self.push_recent(&target);
-                self.flash("保存しました");
+                if crate::user_lang::is_user_lang_file(&self.data_dir, &target) {
+                    self.reload_user_langs(true);
+                } else {
+                    self.flash("保存しました");
+                }
                 true
             }
             Err(e) => {
@@ -681,6 +694,52 @@ impl App {
                 false
             }
         }
+    }
+
+    /// ユーザー言語ルールフォルダと使い方ガイドを開く(初回はガイドとサンプル雛形を自動作成)
+    pub fn open_user_lang_dir(&mut self) {
+        match crate::user_lang::ensure_guide_and_samples(&self.data_dir) {
+            Ok(guide) => {
+                self.open_path(&guide);
+                let dir = crate::user_lang::languages_dir(&self.data_dir);
+                let wide: Vec<u16> = dir
+                    .as_os_str()
+                    .to_string_lossy()
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect();
+                unsafe {
+                    windows::Win32::UI::Shell::ShellExecuteW(
+                        Some(self.hwnd),
+                        windows::core::w!("open"),
+                        windows::core::PCWSTR(wide.as_ptr()),
+                        None,
+                        None,
+                        windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                    );
+                }
+                self.flash("languages フォルダに .json を保存すると即座に反映されます");
+            }
+            Err(e) => {
+                self.flash(&format!("言語ルールフォルダを開けませんでした: {e}"));
+            }
+        }
+    }
+
+    /// `<data_dir>/languages/*.json` を再読み込みして全タブへ反映する
+    pub fn reload_user_langs(&mut self, notify: bool) {
+        let (count, errors) = crate::user_lang::reload(&self.data_dir);
+        for d in &mut self.docs {
+            d.refresh_user_language();
+        }
+        if notify {
+            if let Some(first) = errors.first() {
+                self.flash(&format!("言語定義エラー: {first}"));
+            } else {
+                self.flash(&format!("ユーザー言語ルールを読み込みました ({count} 件)"));
+            }
+        }
+        self.invalidate();
     }
 
     // ---- 表示位置 ----

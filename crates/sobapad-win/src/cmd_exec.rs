@@ -121,6 +121,13 @@ impl App {
                 let lang = Lang::MENU.get(i as usize).copied();
                 self.doc_mut().set_language(lang);
             }
+            Cmd::SetUserLang(i) => {
+                if let Some(ul) = crate::user_lang::list().get(i as usize).cloned() {
+                    self.doc_mut().set_user_language(ul);
+                }
+            }
+            Cmd::OpenUserLangDir => self.open_user_lang_dir(),
+            Cmd::ReloadUserLangs => self.reload_user_langs(true),
             Cmd::SelectNext => self.doc_mut().select_next_occurrence(),
             Cmd::SelectMatches => self.doc_mut().select_all_occurrences(),
             Cmd::CursorAbove => self.doc_mut().add_cursors_vertical(true),

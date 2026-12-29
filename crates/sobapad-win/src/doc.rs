@@ -74,6 +74,8 @@ pub struct Doc {
     pub rev: u64,
     /// シンタックスハイライト(tree-sitter)。言語が判定できない/大きすぎる文書では None
     pub syntax: Option<Syntax>,
+    /// ユーザー定義の言語ルール(`<data_dir>/languages/*.json`)
+    pub user_lang: Option<std::sync::Arc<crate::user_lang::UserLang>>,
     /// 言語を手動で選んだか(選んだ後は、保存先の拡張子で上書きしない)
     pub lang_manual: bool,
     /// 内容から自動で判定した言語か(ファイル名がない間だけ有効)
@@ -141,6 +143,7 @@ impl Doc {
             id: next_id(),
             rev: 0,
             syntax: None,
+            user_lang: None,
             lang_manual: false,
             lang_auto: false,
             md_view: false,
@@ -218,6 +221,7 @@ impl Doc {
         self.hidden.clear();
         self.bookmarks.clear();
         self.syntax = None;
+        self.user_lang = None;
         self.dirty = false;
         self.rev += 1;
         self.caret = caret.min(self.len_chars());
@@ -285,11 +289,24 @@ impl Doc {
         if self.lang_manual || (self.path.is_none() && self.lang_auto) {
             return;
         }
-        let want = if self.len_chars() > SYNTAX_MAX_CHARS {
-            None
-        } else {
-            Lang::from_path(self.path.as_deref())
-        };
+        if self.len_chars() > SYNTAX_MAX_CHARS {
+            self.syntax = None;
+            self.user_lang = None;
+            return;
+        }
+        if let Some(ul) = crate::user_lang::find_by_path(self.path.as_deref()) {
+            let changed = self
+                .user_lang
+                .as_ref()
+                .is_none_or(|cur| !std::sync::Arc::ptr_eq(cur, &ul));
+            if changed {
+                self.syntax = ul.base.and_then(Syntax::new);
+                self.user_lang = Some(ul);
+            }
+            return;
+        }
+        self.user_lang = None;
+        let want = Lang::from_path(self.path.as_deref());
         if want != self.syntax.as_ref().map(|s| s.lang) {
             self.syntax = want.and_then(Syntax::new);
         }
@@ -298,9 +315,40 @@ impl Doc {
     /// 言語を手動で選ぶ(None は「テキスト」)
     pub fn set_language(&mut self, lang: Option<Lang>) {
         self.lang_manual = true;
+        self.user_lang = None;
         self.syntax = lang
             .filter(|_| self.len_chars() <= SYNTAX_MAX_CHARS)
             .and_then(Syntax::new);
+    }
+
+    /// ユーザー定義言語を手動で選ぶ
+    pub fn set_user_language(&mut self, ul: std::sync::Arc<crate::user_lang::UserLang>) {
+        self.lang_manual = true;
+        self.syntax = ul
+            .base
+            .filter(|_| self.len_chars() <= SYNTAX_MAX_CHARS)
+            .and_then(Syntax::new);
+        self.user_lang = Some(ul);
+    }
+
+    /// ユーザー言語定義の再読み込み後に、このタブの言語定義を最新へ追従させる
+    pub fn refresh_user_language(&mut self) {
+        if self.lang_manual {
+            if let Some(cur) = self.user_lang.as_ref() {
+                if let Some(updated) = crate::user_lang::find_by_name(&cur.name) {
+                    self.syntax = updated
+                        .base
+                        .filter(|_| self.len_chars() <= SYNTAX_MAX_CHARS)
+                        .and_then(Syntax::new);
+                    self.user_lang = Some(updated);
+                } else {
+                    self.user_lang = None;
+                    self.syntax = None;
+                }
+            }
+            return;
+        }
+        self.detect_language();
     }
 
     /// 内容から判定した言語を反映する(手動で選んだ言語・ファイル名のある文書は変えない)。変わったら true
@@ -391,7 +439,10 @@ impl Doc {
         self.syntax.as_ref().map(|s| s.lang)
     }
 
-    pub fn lang_name(&self) -> &'static str {
+    pub fn lang_name(&self) -> &str {
+        if let Some(u) = self.user_lang.as_ref() {
+            return &u.name;
+        }
         self.syntax.as_ref().map(|s| s.lang.name()).unwrap_or(PLAIN)
     }
 
@@ -414,6 +465,13 @@ impl Doc {
             let start = start.min(end);
             let text = self.rope.slice(start..end).to_string();
             v.extend(crate::syntax::markdown_inline(&text, start));
+        }
+        if let Some(ul) = self.user_lang.as_ref() {
+            if self.syntax.is_some() {
+                v.extend(ul.overlay_words(&self.rope, start, end, &v));
+            } else {
+                v.extend(ul.scan_highlights(&self.rope, start, end));
+            }
         }
         v
     }

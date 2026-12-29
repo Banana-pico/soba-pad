@@ -47,6 +47,7 @@ pub enum Lang {
     Python,
     Rust,
     Cpp,
+    Arduino,
     Html,
     Css,
     Json,
@@ -61,12 +62,13 @@ pub enum Lang {
 
 impl Lang {
     /// 手動切替のメニューに並べる言語(表示名の重複は除く)
-    pub const MENU: [Lang; 15] = [
+    pub const MENU: [Lang; 16] = [
         Lang::JavaScript,
         Lang::TypeScript,
         Lang::Python,
         Lang::Rust,
         Lang::Cpp,
+        Lang::Arduino,
         Lang::Html,
         Lang::Css,
         Lang::Json,
@@ -86,6 +88,7 @@ impl Lang {
             Lang::Python => "Python",
             Lang::Rust => "Rust",
             Lang::Cpp => "C/C++",
+            Lang::Arduino => "Arduino",
             Lang::Html => "HTML",
             Lang::Css => "CSS",
             Lang::Json => "JSON",
@@ -108,6 +111,7 @@ impl Lang {
             Lang::Python => "py",
             Lang::Rust => "rs",
             Lang::Cpp => "cpp",
+            Lang::Arduino => "ino",
             Lang::Html => "html",
             Lang::Css => "css",
             Lang::Json => "json",
@@ -131,6 +135,7 @@ impl Lang {
             "py" | "pyw" => Lang::Python,
             "rs" => Lang::Rust,
             "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" => Lang::Cpp,
+            "ino" => Lang::Arduino,
             "html" | "htm" => Lang::Html,
             "css" => Lang::Css,
             "json" | "jsonc" => Lang::Json,
@@ -152,7 +157,7 @@ impl Lang {
             Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Lang::Python => tree_sitter_python::LANGUAGE.into(),
             Lang::Rust => tree_sitter_rust::LANGUAGE.into(),
-            Lang::Cpp => tree_sitter_cpp::LANGUAGE.into(),
+            Lang::Cpp | Lang::Arduino => tree_sitter_cpp::LANGUAGE.into(),
             Lang::Html => tree_sitter_html::LANGUAGE.into(),
             Lang::Css => tree_sitter_css::LANGUAGE.into(),
             Lang::Json => tree_sitter_json::LANGUAGE.into(),
@@ -205,6 +210,15 @@ impl Lang {
                 ]),
                 tree_sitter_cpp::HIGHLIGHT_QUERY.into(),
             ],
+            Lang::Arduino => vec![
+                join(&[
+                    tree_sitter_c::HIGHLIGHT_QUERY,
+                    tree_sitter_cpp::HIGHLIGHT_QUERY,
+                    ARDUINO_HIGHLIGHT_QUERY,
+                ]),
+                join(&[tree_sitter_cpp::HIGHLIGHT_QUERY, ARDUINO_HIGHLIGHT_QUERY]),
+                tree_sitter_cpp::HIGHLIGHT_QUERY.into(),
+            ],
             Lang::Html => vec![tree_sitter_html::HIGHLIGHTS_QUERY.into()],
             Lang::Css => vec![tree_sitter_css::HIGHLIGHTS_QUERY.into()],
             Lang::Json => vec![tree_sitter_json::HIGHLIGHTS_QUERY.into()],
@@ -218,6 +232,21 @@ impl Lang {
         }
     }
 }
+
+/// Arduino スケッチ(.ino)向けの追加ハイライトクエリ(tree-sitter-cpp に重ねて適用)
+const ARDUINO_HIGHLIGHT_QUERY: &str = r#"
+((identifier) @constant.builtin
+  (#match? @constant.builtin "^(HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP|INPUT_PULLDOWN|LED_BUILTIN|RISING|FALLING|CHANGE|LSBFIRST|MSBFIRST|PI|HALF_PI|TWO_PI|DEG_TO_RAD|RAD_TO_DEG|SERIAL|DISPLAY|DEFAULT|INTERNAL|EXTERNAL|BIN|OCT|DEC|HEX|A[0-9]|A1[0-5])$"))
+
+((type_identifier) @type.builtin
+  (#match? @type.builtin "^(byte|word|boolean|String)$"))
+
+((identifier) @type.builtin
+  (#match? @type.builtin "^(Serial[0-3]?|SerialUSB|Wire1?|SPI1?|EEPROM|Servo|WiFi|Ethernet|SD|PROGMEM)$"))
+
+((identifier) @function.builtin
+  (#match? @function.builtin "^(setup|loop|pinMode|digitalWrite|digitalRead|analogReference|analogRead|analogWrite|analogReadResolution|analogWriteResolution|tone|noTone|shiftOut|shiftIn|pulseIn|pulseInLong|millis|micros|delay|delayMicroseconds|min|max|abs|constrain|map|pow|sq|sqrt|bitRead|bitWrite|bitSet|bitClear|bit|lowByte|highByte|attachInterrupt|detachInterrupt|digitalPinToInterrupt|interrupts|noInterrupts|randomSeed|random|yield|F)$"))
+"#;
 
 /// キャプチャ名(`keyword.control`、`string.special` など)を色のグループへ。色を付けないものは None。
 pub fn group_of(name: &str) -> Option<Group> {
@@ -636,6 +665,10 @@ mod tests {
             (Lang::Python, "def f(x):\n    return x  # c\n"),
             (Lang::Rust, "fn main() { let s = \"a\"; }\n"),
             (Lang::Cpp, "int main() { return 0; }\n"),
+            (
+                Lang::Arduino,
+                "void setup() { pinMode(LED_BUILTIN, OUTPUT); Serial.begin(9600); }\nvoid loop() { byte v = HIGH; digitalWrite(LED_BUILTIN, v); delay(500); }\n",
+            ),
             (Lang::Html, "<a href=\"x\">t</a>\n"),
             (Lang::Css, "a { color: red; }\n"),
             (Lang::Json, "{\"a\": [1, true]}\n"),
@@ -658,6 +691,18 @@ mod tests {
         assert!(has(&v, "\"hi\"", Group::String));
         assert!(has(&v, "// note", Group::Comment));
         assert!(has(&v, "main", Group::Function));
+
+        let ino = spans(
+            Lang::Arduino,
+            "void setup() { byte v = HIGH; pinMode(LED_BUILTIN, OUTPUT); Serial.begin(9600); }\n",
+        );
+        assert!(has(&ino, "HIGH", Group::Number), "{ino:?}");
+        assert!(has(&ino, "LED_BUILTIN", Group::Number), "{ino:?}");
+        assert!(has(&ino, "OUTPUT", Group::Number), "{ino:?}");
+        assert!(has(&ino, "byte", Group::Type), "{ino:?}");
+        assert!(has(&ino, "Serial", Group::Type), "{ino:?}");
+        assert!(has(&ino, "pinMode", Group::Function), "{ino:?}");
+        assert!(has(&ino, "setup", Group::Function), "{ino:?}");
     }
 
     #[test]
@@ -702,6 +747,14 @@ mod tests {
         assert!(second_line.iter().all(|(a, _, _)| *a >= 10));
         assert_eq!(Lang::from_path(Some(Path::new("A.TSX"))), Some(Lang::Tsx));
         assert_eq!(Lang::from_path(Some(Path::new("x.hpp"))), Some(Lang::Cpp));
+        assert_eq!(
+            Lang::from_path(Some(Path::new("blink.ino"))),
+            Some(Lang::Arduino)
+        );
+        assert_eq!(
+            Lang::from_path(Some(Path::new("BLINK.INO"))),
+            Some(Lang::Arduino)
+        );
         assert_eq!(Lang::from_path(Some(Path::new("notes.txt"))), None);
         assert_eq!(Lang::from_path(None), None);
     }

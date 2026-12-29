@@ -150,6 +150,19 @@ pub fn sniff(text: &str) -> Option<Lang> {
             || l.contains(": boolean")
             || l.contains("<T>")
     });
+    let arduino = count(&lines, |l| {
+        l.contains("void setup(")
+            || l.contains("void loop(")
+            || l.contains("pinMode(")
+            || l.contains("digitalWrite(")
+            || l.contains("digitalRead(")
+            || l.contains("analogRead(")
+            || l.contains("analogWrite(")
+            || l.contains("Serial.begin(")
+    });
+    if arduino >= 2 {
+        return Some(Lang::Arduino);
+    }
     let cpp = count(&lines, |l| {
         l.starts_with("#include")
             || l.starts_with("int main(")
@@ -287,6 +300,10 @@ mod tests {
             (
                 "#include <stdio.h>\nint main(void) {\n  printf(\"a\");\n}\n",
                 Some(Lang::Cpp),
+            ),
+            (
+                "void setup() {\n  pinMode(LED_BUILTIN, OUTPUT);\n}\nvoid loop() {\n  digitalWrite(LED_BUILTIN, HIGH);\n}\n",
+                Some(Lang::Arduino),
             ),
             (
                 "const a = 1;\nfunction f() {\n  console.log(a);\n}\n",

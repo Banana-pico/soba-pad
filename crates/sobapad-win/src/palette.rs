@@ -346,6 +346,29 @@ fn all_items() -> Vec<Item> {
             Cmd::SetLang(i as u8),
         );
     }
+    for (i, u) in crate::user_lang::list().iter().enumerate() {
+        if i >= u8::MAX as usize {
+            break;
+        }
+        add(
+            "言語",
+            &format!("言語: {} (ユーザー定義)", u.name),
+            "",
+            Cmd::SetUserLang(i as u8),
+        );
+    }
+    add(
+        "言語",
+        "言語ルールを追加 / 編集 (フォルダと使い方を開く)",
+        "",
+        Cmd::OpenUserLangDir,
+    );
+    add(
+        "言語",
+        "ユーザー言語ルールを再読み込み",
+        "",
+        Cmd::ReloadUserLangs,
+    );
     v
 }
 

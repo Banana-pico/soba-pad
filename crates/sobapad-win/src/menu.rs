@@ -143,6 +143,12 @@ pub enum Cmd {
     OutlineJump,
     /// 言語を手動で選ぶ(`Lang::MENU` の番号。範囲外は「テキスト」)
     SetLang(u8),
+    /// ユーザー定義言語を手動で選ぶ(`user_lang::list()` の番号)
+    SetUserLang(u8),
+    /// ユーザー言語ルールフォルダと使い方ガイドを開く
+    OpenUserLangDir,
+    /// ユーザー言語定義を再読み込みする
+    ReloadUserLangs,
     Fold,
     Unfold,
     FoldAll,
@@ -530,7 +536,7 @@ impl App {
 
     pub fn open_lang_menu(&mut self, x: f32) {
         let y = self.client_height() - self.g.bot_px;
-        let cur = self.doc().lang_name();
+        let cur = self.doc().lang_name().to_string();
         let mut items = vec![Item::Cmd {
             label: crate::lang::PLAIN.into(),
             cmd: Cmd::SetLang(u8::MAX),
@@ -545,6 +551,28 @@ impl App {
                 enabled: true,
             });
         }
+        let user_langs = crate::user_lang::list();
+        if !user_langs.is_empty() {
+            items.push(Item::Sep);
+            for (i, u) in user_langs.iter().enumerate() {
+                if i >= u8::MAX as usize {
+                    break;
+                }
+                items.push(Item::Cmd {
+                    label: u.name.clone(),
+                    cmd: Cmd::SetUserLang(i as u8),
+                    checked: cur == u.name,
+                    enabled: true,
+                });
+            }
+        }
+        items.push(Item::Sep);
+        items.push(Item::Cmd {
+            label: "+ 言語ルールを追加 / 編集...".into(),
+            cmd: Cmd::OpenUserLangDir,
+            checked: false,
+            enabled: true,
+        });
         if let Some(c) = self.popup(x, y, items, true) {
             self.exec(c);
         }

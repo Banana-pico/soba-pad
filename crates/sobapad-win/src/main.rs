@@ -59,6 +59,7 @@ mod textconv;
 mod theme;
 mod theme_ui;
 mod uia;
+mod user_lang;
 mod vscroll;
 
 use std::cell::RefCell;

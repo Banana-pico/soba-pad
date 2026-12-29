@@ -114,6 +114,7 @@ const EXTS: &[&str] = &[
     ".c",
     ".h",
     ".cpp",
+    ".ino",
     ".html",
     ".htm",
     ".css",

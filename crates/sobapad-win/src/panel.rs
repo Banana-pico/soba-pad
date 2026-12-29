@@ -21,7 +21,7 @@ pub struct OutlinePanel {
     pub open: bool,
     pub items: Vec<Item>,
     /// 一覧を作った時点の (文書 ID, 本文の版, 言語)
-    built: Option<(u32, u64, &'static str)>,
+    built: Option<(u32, u64, String)>,
     timer_pending: bool,
     pub query: Field,
     /// 絞り込み後に表示する項目(items の添字)
@@ -160,7 +160,7 @@ impl App {
             s
         });
         let items = outline::extract(d.lang_name(), lines, outline::MAX_SCAN_LINES);
-        self.outline.built = Some((d.id, d.rev, d.lang_name()));
+        self.outline.built = Some((d.id, d.rev, d.lang_name().to_string()));
         self.outline.items = items;
     }
 
@@ -170,11 +170,11 @@ impl App {
             return;
         }
         let d = self.doc();
-        let key = (d.id, d.rev, d.lang_name());
-        match self.outline.built {
+        let key = (d.id, d.rev, d.lang_name().to_string());
+        match self.outline.built.as_ref() {
             None => self.recompute_outline(),
-            Some((id, _, lang)) if id != key.0 || lang != key.2 => self.recompute_outline(), // 別の文書・言語へ切り替えた
-            Some(b) if b != key && !self.outline.timer_pending => {
+            Some((id, _, lang)) if *id != key.0 || *lang != key.2 => self.recompute_outline(), // 別の文書・言語へ切り替えた
+            Some(b) if *b != key && !self.outline.timer_pending => {
                 // 同じ文書の編集: 入力のたびに全文を走査しないよう、少し待ってから
                 self.outline.timer_pending = true;
                 unsafe {
