@@ -94,6 +94,12 @@ const TABLE: &[(&str, &str, &str, Cmd)] = &[
     ("view.wrap", "折り返しの切り替え", "Alt+Z", Cmd::ToggleWrap),
     ("view.ruler", "桁ガイドの表示切り替え", "", Cmd::ToggleRuler),
     (
+        "view.minimap",
+        "ミニマップの表示切り替え",
+        "",
+        Cmd::ToggleMinimap,
+    ),
+    (
         "view.markdown",
         "Markdown の編集ビューと閲覧ビューの切り替え",
         "Ctrl+Shift+V",
@@ -151,6 +157,12 @@ const TABLE: &[(&str, &str, &str, Cmd)] = &[
     ("edit.reverse", "行の順序を逆にする", "", Cmd::Reverse),
     ("edit.unique", "重複行を削除", "", Cmd::Unique),
     ("edit.removeBlank", "空行を削除", "", Cmd::RemoveBlank),
+    (
+        "edit.extFilter",
+        "外部コマンドでフィルター",
+        "",
+        Cmd::ExtFilter,
+    ),
     (
         "edit.trimTrailing",
         "行末の空白を削除",

@@ -5,6 +5,7 @@ mod app;
 mod banner;
 mod bookmark;
 mod closed;
+mod compare_ui;
 mod complete;
 mod csvview;
 mod ctxmenu;
@@ -13,6 +14,7 @@ mod dialogs;
 mod diff;
 mod doc;
 mod edit;
+mod extfilter;
 mod field;
 mod fif;
 mod find;
@@ -29,6 +31,7 @@ mod layout;
 mod marks;
 mod mdview;
 mod menu;
+mod minimap;
 mod multi;
 mod openlink;
 mod outline;
@@ -227,7 +230,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 if a.font_click(x as f32, y as f32) {
                     return;
                 }
-                if a.vbar_click(x as f32, y as f32) {
+                if a.vbar_click(x as f32, y as f32) || a.minimap_click(x as f32, y as f32) {
                     return;
                 }
                 if a.md_click(x as f32, y as f32) {
@@ -322,6 +325,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 a.theme_hover(x as f32, y as f32);
                 a.font_move(x as f32, y as f32);
                 a.vbar_move(x as f32, y as f32);
+                a.minimap_move(y as f32);
                 a.tab_drag_move(x as f32, y as f32);
                 let h = a.hover_at(x as f32, y as f32);
                 if h != a.hover {
@@ -400,6 +404,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 a.rect = None;
                 a.font_up();
                 a.vbar_up();
+                a.minimap_up();
                 a.split_drag_end();
                 a.tab_drag_end();
             });

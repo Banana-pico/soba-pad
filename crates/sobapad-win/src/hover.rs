@@ -107,7 +107,11 @@ impl App {
             }
             return Hover::None;
         }
-        if self.vbar_has(x, y) || self.hbar_has(x, y) || self.panel_bar_at(x, y).is_some() {
+        if self.vbar_has(x, y)
+            || self.hbar_has(x, y)
+            || self.minimap_has(x, y)
+            || self.panel_bar_at(x, y).is_some()
+        {
             return Hover::VBar;
         }
         if let Some(h) = self.fif_hover(x, y) {

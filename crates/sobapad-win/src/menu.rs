@@ -59,6 +59,7 @@ pub enum Cmd {
     SetColumn(u32),
     ToggleWrap,
     ToggleRuler,
+    ToggleMinimap,
     FontPanel,
     About,
     ClearHistory,
@@ -171,6 +172,7 @@ pub enum Cmd {
     MacroPlayToEnd,
     OpenLinkAtCaret,
     Print,
+    ExtFilter,
 }
 
 pub enum Item {
@@ -811,6 +813,7 @@ impl App {
                     cmd("コメントの切り替え\tCtrl+/", Cmd::Comment),
                     cmd("インデントを増やす\tCtrl+]", Cmd::IndentMore),
                     cmd("インデントを減らす\tCtrl+[", Cmd::IndentLess),
+                    cmd("外部コマンドでフィルター…", Cmd::ExtFilter),
                     Item::Sep,
                     Item::Sub(
                         "折りたたみ".into(),
@@ -876,6 +879,12 @@ impl App {
                         label: "空白・改行を表示\tCtrl+Shift+M".into(),
                         cmd: Cmd::ToggleMarks,
                         checked: self.show_marks,
+                        enabled: true,
+                    },
+                    Item::Cmd {
+                        label: "ミニマップを表示".into(),
+                        cmd: Cmd::ToggleMinimap,
+                        checked: self.settings.minimap,
                         enabled: true,
                     },
                     cmd("設定…\tCtrl+,", Cmd::OpenSettings),
@@ -1273,6 +1282,8 @@ impl App {
                 self.settings.ruler = !self.settings.ruler;
                 let _ = sobapad_core::settings::write_settings(&self.data_dir, &self.settings);
             }
+            Cmd::ToggleMinimap => self.toggle_minimap(),
+            Cmd::ExtFilter => self.open_ext_filter(),
             Cmd::ToggleWrap => {
                 let m = if self.settings.wrap_mode == "off" {
                     "window"

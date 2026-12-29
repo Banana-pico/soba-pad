@@ -28,6 +28,7 @@ pub enum PalMode {
     Commands,
     QuickOpen,
     GotoLine,
+    ExtFilter,
 }
 
 #[derive(Default)]
@@ -40,6 +41,7 @@ pub struct Palette {
     pub shown: Vec<usize>,
     pub sel: usize,
     scroll: usize,
+    last_ext_cmd: String,
 }
 
 /// 全コマンドの一覧
@@ -115,6 +117,7 @@ fn all_items() -> Vec<Item> {
         ("現在の行の折りたたみを解除", "Ctrl+Shift+]", Cmd::Unfold),
         ("すべて折りたたむ", "Ctrl+Alt+[", Cmd::FoldAll),
         ("すべての折りたたみを解除", "Ctrl+Alt+]", Cmd::UnfoldAll),
+        ("外部コマンドでフィルター…", "", Cmd::ExtFilter),
     ] {
         add("編集", title, detail, cmd);
     }
@@ -305,6 +308,7 @@ fn all_items() -> Vec<Item> {
         "Ctrl+Shift+M",
         Cmd::ToggleMarks,
     );
+    add("表示", "ミニマップの表示切り替え", "", Cmd::ToggleMinimap);
     add("表示", "設定…", "Ctrl+,", Cmd::OpenSettings);
     for enc in ENCODINGS {
         add(
@@ -474,6 +478,29 @@ impl App {
         self.invalidate();
     }
 
+    /// 外部コマンドフィルターの入力欄を開く
+    pub fn open_ext_filter(&mut self) {
+        if self.reject_if_readonly() {
+            return;
+        }
+        self.palette.open = true;
+        self.palette.mode = PalMode::ExtFilter;
+        self.palette.items.clear();
+        let mut f = Field::default();
+        if !self.palette.last_ext_cmd.is_empty() {
+            f.text = self.palette.last_ext_cmd.clone();
+            let len = f.text.chars().count();
+            f.anchor = 0;
+            f.caret = len;
+        }
+        self.palette.field = f;
+        self.palette.sel = 0;
+        self.palette.scroll = 0;
+        self.find.focus = Focus::Palette;
+        self.refilter_palette();
+        self.invalidate();
+    }
+
     pub fn close_palette(&mut self) {
         self.palette.open = false;
         if self.find.focus == Focus::Palette {
@@ -509,6 +536,36 @@ impl App {
             self.palette.scroll = 0;
             return;
         }
+        if self.palette.mode == PalMode::ExtFilter {
+            let (a, b) = self.doc().sel();
+            let scope = if b > a {
+                format!("選択範囲 ({} 文字)", b - a)
+            } else {
+                format!("文書全体 ({} 文字)", self.doc().len_chars())
+            };
+            self.palette.items.clear();
+            self.palette.shown.clear();
+            let trimmed = q.trim();
+            if trimmed.is_empty() {
+                self.palette.items.push(Item {
+                    kind: "外部",
+                    title: "Enter で cmd /C として実行し標準出力で置換します".into(),
+                    detail: scope,
+                    cmd: Cmd::Noop,
+                });
+            } else {
+                self.palette.items.push(Item {
+                    kind: "実行",
+                    title: format!("cmd /C {trimmed}"),
+                    detail: scope,
+                    cmd: Cmd::Noop,
+                });
+            }
+            self.palette.shown.push(0);
+            self.palette.sel = 0;
+            self.palette.scroll = 0;
+            return;
+        }
         let mut scored: Vec<(usize, f32)> = self
             .palette
             .items
@@ -536,6 +593,15 @@ impl App {
             self.close_palette();
             if let Some((line, col)) = parsed {
                 self.goto_line_col(line, col);
+            }
+            return;
+        }
+        if self.palette.mode == PalMode::ExtFilter {
+            let cmd = self.palette.field.text.trim().to_string();
+            self.close_palette();
+            if !cmd.is_empty() {
+                self.palette.last_ext_cmd = cmd.clone();
+                self.run_ext_filter(&cmd);
             }
             return;
         }
@@ -715,6 +781,7 @@ impl App {
                     PalMode::Commands => "コマンドを検索",
                     PalMode::QuickOpen => "タブ・最近使ったファイルを検索",
                     PalMode::GotoLine => "行番号 (または 行:桁) を入力",
+                    PalMode::ExtFilter => "外部コマンドを入力 (例: sort / jq .)",
                 };
                 self.ui_text(rt, placeholder, tx, yc, &b_muted);
             } else {

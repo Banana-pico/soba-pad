@@ -88,11 +88,13 @@ pub struct App {
     pub md_ctx_link: Option<String>,
     /// 縦スクロールバーのドラッグ状態
     pub vbar: crate::vscroll::VBar,
+    /// ミニマップのドラッグ状態
+    pub minimap: crate::minimap::MinimapState,
     /// 支援技術へ最後に通知した (タブ, カーソル, 選択の起点)
     pub uia_last: Option<(u32, usize, usize)>,
     pub hist: HistoryUi,
     pub split: crate::split::SplitState,
-    pub compare: crate::split::CompareUi,
+    pub compare: crate::compare_ui::CompareUi,
     /// 空白・タブ・改行の可視化(現行は既定でオン)
     pub show_marks: bool,
     /// 最近使ったファイル(新しい順。現行版と同じ recent.json)
@@ -229,6 +231,7 @@ impl App {
             csv: Default::default(),
             md_ctx_link: None,
             vbar: Default::default(),
+            minimap: Default::default(),
             uia_last: None,
             hist: HistoryUi::default(),
             split: Default::default(),

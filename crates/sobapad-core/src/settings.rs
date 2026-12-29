@@ -31,6 +31,8 @@ pub struct Settings {
     pub column: u32,
     /// 桁ガイド(縦線)を表示するか
     pub ruler: bool,
+    /// ミニマップ(右端の縮小プレビュー)を表示するか
+    pub minimap: bool,
     /// タブ幅(1〜16、既定 4)
     pub tab_size: u8,
     /// Tab キーでスペースを挿入するか(false ならタブ文字)
@@ -81,6 +83,7 @@ impl Default for Settings {
             wrap_mode: "off".into(),
             column: 80,
             ruler: false,
+            minimap: false,
             tab_size: 4,
             insert_spaces: true,
             auto_indent_detect: true,

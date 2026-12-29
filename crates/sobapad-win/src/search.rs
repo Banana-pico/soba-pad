@@ -7,6 +7,10 @@ use ropey::Rope;
 
 /// 改行またぎ検索を許可する最大文字数(約 20MB)
 const MULTILINE_MAX_CHARS: usize = 20_000_000;
+/// 改行またぎハイライトの1フレーム当たり走査上限(文字数)
+const MULTILINE_HIGHLIGHT_WINDOW_MAX_CHARS: usize = 256_000;
+/// 改行またぎハイライトで可視範囲の前後に含める文脈行数
+const MULTILINE_HIGHLIGHT_CONTEXT_LINES: usize = 32;
 
 /// 改行をまたぐ可能性のある検索パターンか
 pub fn is_multiline(query: &str, use_regex: bool) -> bool {
@@ -218,6 +222,77 @@ pub fn count_multiline(rope: &Rope, re: &Regex, limit: usize) -> usize {
         .count()
 }
 
+/// 可視行範囲 `start_line..end_line`(＋前後文脈)に含まれる改行またぎ一致を、
+/// 文書先頭からの文字範囲 `(start_char, end_char)`(昇順・非重複)で返す。
+pub fn multiline_matches_in_lines(
+    rope: &Rope,
+    re: &Regex,
+    start_line: usize,
+    end_line: usize,
+) -> Vec<(usize, usize)> {
+    let total_lines = rope.len_lines();
+    if total_lines == 0 || start_line >= end_line {
+        return Vec::new();
+    }
+    let ctx_start = start_line.saturating_sub(MULTILINE_HIGHLIGHT_CONTEXT_LINES);
+    let ctx_end = (end_line + MULTILINE_HIGHLIGHT_CONTEXT_LINES).min(total_lines);
+    let base_char = rope.line_to_char(ctx_start);
+    let end_char = if ctx_end < total_lines {
+        rope.line_to_char(ctx_end)
+    } else {
+        rope.len_chars()
+    };
+    if end_char.saturating_sub(base_char) > MULTILINE_HIGHLIGHT_WINDOW_MAX_CHARS {
+        return Vec::new();
+    }
+    let slice = rope.slice(base_char..end_char).to_string();
+    let byte_hits = all_matches(re, &slice);
+    if byte_hits.is_empty() {
+        return Vec::new();
+    }
+    // バイト位置→文字位置を 1 パス O(N) で変換
+    let mut out = Vec::with_capacity(byte_hits.len());
+    let mut prev_byte = 0usize;
+    let mut prev_char = base_char;
+    for (ba, bb) in byte_hits {
+        let ca = prev_char + slice[prev_byte..ba].chars().count();
+        let cb = ca + slice[ba..bb].chars().count();
+        prev_byte = bb;
+        prev_char = cb;
+        out.push((ca, cb));
+    }
+    out
+}
+
+/// `multiline_matches_in_lines` の結果から、指定論理行 `line` の表示行範囲 `range` に
+/// 重なる列範囲 `(col_start, col_end)` を切り出す。
+pub fn slice_matches_for_row(
+    rope: &Rope,
+    matches: &[(usize, usize)],
+    line: usize,
+    range: (usize, usize),
+) -> Vec<(usize, usize)> {
+    if matches.is_empty() || range.0 >= range.1 || line >= rope.len_lines() {
+        return Vec::new();
+    }
+    let line_start = rope.line_to_char(line);
+    let row_a = line_start + range.0;
+    let row_b = line_start + range.1;
+    let idx = matches.partition_point(|&(_, e)| e <= row_a);
+    let mut out = Vec::new();
+    for &(s, e) in &matches[idx..] {
+        if s >= row_b {
+            break;
+        }
+        let a = s.max(row_a) - line_start;
+        let b = e.min(row_b) - line_start;
+        if a < b {
+            out.push((a, b));
+        }
+    }
+    out
+}
+
 /// 指定範囲(文字位置 `start..end`)内をすべて置換する(改行またぎ対応)。
 /// 変更があれば (start, end, 置換後文字列, 置換数) を返す。
 pub fn replace_in_range(
@@ -409,5 +484,23 @@ mod tests {
         let (s, e, out, n) = replace_in_range(&r, &re, "BAR", true, 4, 11).unwrap();
         assert_eq!((s, e, n), (4, 11, 2));
         assert_eq!(out, "BAR BAR");
+    }
+
+    #[test]
+    fn multiline_highlight_spans_across_lines_and_clips_to_row() {
+        let r = rope("あいう\nfoo 123\nbar 456\nbaz\nえお\n");
+        let re = build(r"foo 123\nbar 4", true, false, true).unwrap();
+        let hits = multiline_matches_in_lines(&r, &re, 0, r.len_lines());
+        assert_eq!(hits.len(), 1);
+        // 行 0 ("あいう") には一致しない
+        assert!(slice_matches_for_row(&r, &hits, 0, (0, 3)).is_empty());
+        // 行 1 ("foo 123") は全体 0..7 が一致
+        assert_eq!(slice_matches_for_row(&r, &hits, 1, (0, 7)), vec![(0, 7)]);
+        // 折り返し行 1 の部分範囲 2..5 にクリップされる
+        assert_eq!(slice_matches_for_row(&r, &hits, 1, (2, 5)), vec![(2, 5)]);
+        // 行 2 ("bar 456") は 0..5 ("bar 4") が一致
+        assert_eq!(slice_matches_for_row(&r, &hits, 2, (0, 7)), vec![(0, 5)]);
+        // 行 3 ("baz") には一致しない
+        assert!(slice_matches_for_row(&r, &hits, 3, (0, 3)).is_empty());
     }
 }

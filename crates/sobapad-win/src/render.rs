@@ -719,6 +719,17 @@ impl App {
             let b_brk_bg = br(rgb(p.accent, 0.16));
             let b_brk_bd = br(rgb(p.accent, 0.55));
             let indent_w = d.tab_size.clamp(1, 16) as usize;
+            let multiline_hits: Option<Vec<(usize, usize)>> = if self.find.open
+                && crate::search::is_multiline(&self.find.query.text, self.find.regex)
+            {
+                self.find.re.as_ref().map(|re| {
+                    let first = rows.first().map(|r| r.line).unwrap_or(0);
+                    let last = rows.last().map(|r| r.line + 1).unwrap_or(0);
+                    crate::search::multiline_matches_in_lines(&d.rope, re, first, last)
+                })
+            } else {
+                None
+            };
             for r in &rows {
                 let y = r.y;
                 if r.line == cl && sa == sb && d.extra.is_empty() {
@@ -797,7 +808,13 @@ impl App {
                         fold_hits.push((gut - 16.0 * sc, y, gut - 1.0, y + g.lh, r.line));
                     }
                 }
-                for (ma, mb) in self.row_matches(r.line, r.range) {
+                let row_hits = match &multiline_hits {
+                    Some(hits) => {
+                        crate::search::slice_matches_for_row(&d.rope, hits, r.line, r.range)
+                    }
+                    None => self.row_matches(r.line, r.range),
+                };
+                for (ma, mb) in row_hits {
                     let xa = tx + self.x_in_row(r.line, r.idx, ma, false);
                     let xb = tx + self.x_in_row(r.line, r.idx, mb, false);
                     rt.FillRectangle(
@@ -1015,6 +1032,7 @@ impl App {
             } else if self.csv_active() {
                 self.draw_csv(&rt, &p);
             }
+            self.draw_minimap(&rt, &p);
             self.draw_vbar(&rt, &p);
             rt.PopAxisAlignedClip();
             rt.FillRectangle(

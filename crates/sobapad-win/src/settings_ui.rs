@@ -113,6 +113,11 @@ fn rows() -> Vec<Row> {
             Kind::Check(|s| s.ruler, |s, v| s.ruler = v),
         ),
         r(
+            "ミニマップを表示",
+            "エディタ右端に文書全体の縮小プレビューを表示します",
+            Kind::Check(|s| s.minimap, |s, v| s.minimap = v),
+        ),
+        r(
             "タブ幅",
             "タブ文字の表示幅とインデント幅(1〜16)",
             Kind::Number {
