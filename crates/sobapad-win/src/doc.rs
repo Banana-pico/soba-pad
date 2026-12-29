@@ -487,6 +487,7 @@ impl Doc {
     // ---- 編集 ----
     /// `pos` から `remove` 文字を消して `ins` を入れる。`record` なら Undo に積む。
     pub fn apply(&mut self, pos: usize, remove: usize, ins: &str, record: bool) {
+        let start_line = self.rope.char_to_line(pos.min(self.rope.len_chars()));
         let removed: String = self.rope.slice(pos..pos + remove).to_string();
         if let Some(sy) = self.syntax.as_mut() {
             sy.record_edit(&self.rope, pos, remove, ins);
@@ -498,6 +499,7 @@ impl Doc {
             self.rope.insert(pos, ins);
         }
         self.fold_edit(pos, remove, ins.chars().count());
+        self.bookmark_edit(start_line, &removed, ins);
         self.caret = pos + ins.chars().count();
         self.anchor = self.caret;
         self.extra.clear();

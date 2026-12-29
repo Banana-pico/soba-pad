@@ -905,8 +905,10 @@ impl App {
             }
             _ => {}
         }
-        // Markdown / CSV の閲覧ビュー: スクロールだけを受け付ける
-        if self.find.focus == Focus::Editor && (self.md_key(vk, ctrl, shift) || self.csv_key(vk)) {
+        // Markdown / CSV の閲覧ビュー: スクロール・コピーだけを受け付ける
+        if self.find.focus == Focus::Editor
+            && (self.md_key(vk, ctrl, shift) || self.csv_key(vk, ctrl))
+        {
             return;
         }
         let page = self.page_lines();

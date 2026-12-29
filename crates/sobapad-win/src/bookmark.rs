@@ -30,6 +30,27 @@ impl Doc {
         self.bookmarks.clear();
     }
 
+    /// 編集(`start_line` から `removed` を `inserted` に置換)に合わせてブックマーク行番号をシフトする
+    pub fn bookmark_edit(&mut self, start_line: usize, removed: &str, inserted: &str) {
+        if self.bookmarks.is_empty() {
+            return;
+        }
+        let rem_nl = removed.bytes().filter(|&b| b == b'\n').count();
+        let ins_nl = inserted.bytes().filter(|&b| b == b'\n').count();
+        if rem_nl == 0 && ins_nl == 0 {
+            return;
+        }
+        let mut next = std::collections::BTreeSet::new();
+        for &l in &self.bookmarks {
+            if l <= start_line {
+                next.insert(l);
+            } else if l > start_line + rem_nl {
+                next.insert(l - rem_nl + ins_nl);
+            }
+        }
+        self.bookmarks = next;
+    }
+
     /// 現在行から次(`forward=true`)または前(`forward=false`)のブックマーク行を返す(端で回り込む)
     pub fn next_bookmark(&self, cur_line: usize, forward: bool) -> Option<usize> {
         let max = self.line_count();
@@ -208,5 +229,18 @@ mod tests {
         let removed = d.delete_lines_by_bookmark(false);
         assert!(removed >= 2);
         assert_eq!(d.rope.to_string(), "ERROR fail1\nERROR fail2\n");
+    }
+
+    #[test]
+    fn bookmarks_shift_on_line_insert_and_delete() {
+        let mut d = Doc::with_text("a\nb\nc\nd\n", None, default_meta(), None);
+        d.toggle_bookmark(2); // "c"
+        // 行 0 の末尾に 2 行挿入 → "c" は行 4 へ移動
+        d.apply(1, 0, "\nx\ny", true);
+        assert!(d.is_bookmarked(4));
+        assert!(!d.is_bookmarked(2));
+        // 先頭 1 行("a\n")を削除 → "c" は行 3 へ戻る
+        d.apply(0, 2, "", true);
+        assert!(d.is_bookmarked(3));
     }
 }

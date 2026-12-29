@@ -86,6 +86,61 @@ impl Doc {
     }
 }
 
+/// カーソル直前または直後の括弧 `()[]{}` に対応する括弧のペア `(pos_a, pos_b)` を探す。
+/// 巨大文書でも固まらないよう前後 10,000 文字までを走査する。
+pub fn matching_bracket(rope: &ropey::Rope, caret: usize) -> Option<(usize, usize)> {
+    const MAX_SCAN: usize = 10_000;
+    let len = rope.len_chars();
+    let probe =
+        |pos: usize| -> Option<(usize, char)> { (pos < len).then(|| (pos, rope.char(pos))) };
+    let pair_info = |c: char| -> Option<(char, bool)> {
+        match c {
+            '(' => Some((')', true)),
+            '[' => Some((']', true)),
+            '{' => Some(('}', true)),
+            ')' => Some(('(', false)),
+            ']' => Some(('[', false)),
+            '}' => Some(('{', false)),
+            _ => None,
+        }
+    };
+    // カーソル直前を優先し、なければ直後を見る
+    let (start_pos, ch, target, forward) = caret
+        .checked_sub(1)
+        .and_then(probe)
+        .and_then(|(p, c)| pair_info(c).map(|(t, f)| (p, c, t, f)))
+        .or_else(|| probe(caret).and_then(|(p, c)| pair_info(c).map(|(t, f)| (p, c, t, f))))?;
+    let mut depth = 1usize;
+    if forward {
+        let end = (start_pos + 1 + MAX_SCAN).min(len);
+        for p in (start_pos + 1)..end {
+            let c = rope.char(p);
+            if c == ch {
+                depth += 1;
+            } else if c == target {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((start_pos, p));
+                }
+            }
+        }
+    } else {
+        let low = start_pos.saturating_sub(MAX_SCAN);
+        for p in (low..start_pos).rev() {
+            let c = rope.char(p);
+            if c == ch {
+                depth += 1;
+            } else if c == target {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((p, start_pos));
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

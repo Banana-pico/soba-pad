@@ -154,6 +154,12 @@ fn all_items() -> Vec<Item> {
         Cmd::FindInFiles,
     );
     add("検索", "開いている全タブを検索・置換…", "", Cmd::FindInTabs);
+    add(
+        "検索",
+        "現在のタブ内をすべて検索 (結果一覧)…",
+        "",
+        Cmd::FindInCurrent,
+    );
     add("移動", "指定行へ移動…", "Ctrl+G", Cmd::GotoLine);
     add(
         "移動",

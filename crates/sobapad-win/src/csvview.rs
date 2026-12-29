@@ -65,16 +65,19 @@ fn display_cols(s: &str) -> usize {
 pub struct CsvCache {
     doc_id: u32,
     rev: u64,
+    pub forced_delim: Option<char>,
     pub delim: char,
     pub rows: Vec<Vec<String>>,
     /// 各列の最大桁幅(半角換算)
     pub col_widths: Vec<usize>,
     pub truncated: bool,
+    /// 選択中のセル (row, col)
+    pub sel: Option<(usize, usize)>,
 }
 
 impl CsvCache {
-    pub fn build(doc_id: u32, rev: u64, text: &str) -> Self {
-        let delim = detect_delimiter(text);
+    pub fn build(doc_id: u32, rev: u64, text: &str, forced_delim: Option<char>) -> Self {
+        let delim = forced_delim.unwrap_or_else(|| detect_delimiter(text));
         let mut rows = Vec::new();
         let mut col_widths: Vec<usize> = Vec::new();
         let mut truncated = false;
@@ -97,10 +100,12 @@ impl CsvCache {
         CsvCache {
             doc_id,
             rev,
+            forced_delim,
             delim,
             rows,
             col_widths,
             truncated,
+            sel: None,
         }
     }
 }
@@ -137,8 +142,97 @@ impl App {
         if cache.doc_id == d.id && cache.rev == d.rev {
             return;
         }
+        let forced = if cache.doc_id == d.id {
+            cache.forced_delim
+        } else {
+            None
+        };
         let text = d.rope.to_string();
-        *cache = CsvCache::build(d.id, d.rev, &text);
+        *cache = CsvCache::build(d.id, d.rev, &text, forced);
+    }
+
+    /// 区切り文字を 自動 → , → TAB → ; の順に切り替える
+    pub fn csv_cycle_delim(&mut self) {
+        let next = match self.csv.borrow().forced_delim {
+            None => Some(','),
+            Some(',') => Some('\t'),
+            Some('\t') => Some(';'),
+            Some(_) => None,
+        };
+        let d = self.doc();
+        let text = d.rope.to_string();
+        *self.csv.borrow_mut() = CsvCache::build(d.id, d.rev, &text, next);
+        let label = match next {
+            None => "自動判定",
+            Some(',') => "カンマ (,)",
+            Some('\t') => "タブ (TAB)",
+            Some(_) => "セミコロン (;)",
+        };
+        self.flash(&format!("区切り文字: {label}"));
+        self.invalidate();
+    }
+
+    /// 表ビュー内のクリック(上部バーの区切り切替ボタン / セル選択)
+    pub fn csv_click(&mut self, x: f32, y: f32) -> bool {
+        if !self.csv_active() {
+            return false;
+        }
+        let (x0, y0, x1, y1) = (
+            self.ed_left(),
+            self.ed_top(),
+            self.ed_right(),
+            self.work_bottom(),
+        );
+        if x < x0 || x >= x1 || y < y0 || y >= y1 {
+            return false;
+        }
+        self.ensure_csv_cache();
+        let sc = self.g.scale;
+        let info_h = 26.0 * sc;
+        if y < y0 + info_h {
+            if x >= x1 - 140.0 * sc {
+                self.csv_cycle_delim();
+            }
+            return true;
+        }
+        let rh = (self.g.lh + 6.0 * sc).max(22.0 * sc);
+        let num_w = 54.0 * sc;
+        let pad = 8.0 * sc;
+        let row_idx = self.doc().csv_scroll_y + ((y - (y0 + info_h)) / rh) as usize;
+        let scroll_x = self.doc().csv_scroll_x as f32;
+        let mut cache = self.csv.borrow_mut();
+        if row_idx < cache.rows.len() && x >= x0 + num_w {
+            let mut cx = x0 + num_w - scroll_x;
+            for (ci, &w) in cache.col_widths.iter().enumerate() {
+                let cw = (w as f32 * self.g.cw + pad * 2.0).max(48.0 * sc);
+                if x >= cx && x < cx + cw {
+                    cache.sel = Some((row_idx, ci));
+                    drop(cache);
+                    self.invalidate();
+                    return true;
+                }
+                cx += cw;
+            }
+        }
+        true
+    }
+
+    pub fn csv_copy_cell(&mut self) -> bool {
+        if !self.csv_active() {
+            return false;
+        }
+        let cell = {
+            let cache = self.csv.borrow();
+            cache
+                .sel
+                .and_then(|(r, c)| cache.rows.get(r).and_then(|row| row.get(c)))
+                .cloned()
+        };
+        if let Some(text) = cell {
+            self.set_clipboard(&text);
+            self.flash("選択中のセルをコピーしました");
+        }
+        true
     }
 
     pub fn csv_wheel(&mut self, rows: isize, shift: bool) -> bool {
@@ -158,12 +252,13 @@ impl App {
         true
     }
 
-    pub fn csv_key(&mut self, vk: u16) -> bool {
+    pub fn csv_key(&mut self, vk: u16, ctrl: bool) -> bool {
         if !self.csv_active() {
             return false;
         }
         let page = self.page_lines() as isize;
         match VIRTUAL_KEY(vk) {
+            VK_C if ctrl => self.csv_copy_cell(),
             VK_ESCAPE => {
                 self.toggle_csv_view();
                 true
@@ -249,18 +344,36 @@ impl App {
                 },
                 &b_border,
             );
-            let kind = if cache.delim == '\t' { "TSV" } else { "CSV" };
+            let kind = match cache.delim {
+                '\t' => "TSV",
+                ';' => "CSV(;)",
+                _ => "CSV",
+            };
             let trunc = if cache.truncated {
                 " (先頭 50,000 行のみ表示)"
             } else {
                 ""
             };
             let info = format!(
-                "{kind} 表ビュー — {} 行 × {} 列{trunc}   [Esc: 編集に戻る / Shift+ホイール: 横スクロール]",
+                "{kind} 表ビュー — {} 行 × {} 列{trunc}   [クリック+Ctrl+C: セルコピー / Esc: 編集]",
                 cache.rows.len(),
                 cache.col_widths.len()
             );
             self.ui_text(rt, &info, x0 + 10.0 * sc, y0 + info_h / 2.0, &b_muted);
+            let delim_btn = match cache.forced_delim {
+                None => "区切り: 自動 ▾",
+                Some(',') => "区切り: , ▾",
+                Some('\t') => "区切り: TAB ▾",
+                Some(_) => "区切り: ; ▾",
+            };
+            let bw = self.ui_width(delim_btn);
+            self.ui_text(
+                rt,
+                delim_btn,
+                x1 - bw - 12.0 * sc,
+                y0 + info_h / 2.0,
+                &b_text,
+            );
 
             let table_top = y0 + info_h;
             rt.PushAxisAlignedClip(
@@ -349,6 +462,19 @@ impl App {
                             },
                             &b_border,
                         );
+                        if cache.sel == Some((row_idx, ci)) {
+                            rt.DrawRectangle(
+                                &D2D_RECT_F {
+                                    left: draw_l + 1.0,
+                                    top: y + 1.0,
+                                    right: (next_x - 1.0).max(draw_l + 1.0),
+                                    bottom: y + rh - 1.0,
+                                },
+                                &br(p.accent, 0.9),
+                                1.5 * sc,
+                                None,
+                            );
+                        }
                     }
                     cx = next_x;
                 }
@@ -394,8 +520,10 @@ mod tests {
 
     #[test]
     fn csv_cache_computes_column_widths_with_fullwidth() {
-        let c = CsvCache::build(1, 1, "id,name\n1,そばメモ\n");
+        let c = CsvCache::build(1, 1, "id,name\n1,そばメモ\n", None);
         assert_eq!(c.rows.len(), 2);
         assert_eq!(c.col_widths, vec![3, 8]); // "そばメモ" = 4 fullwidth = 8 cols
+        let semi = CsvCache::build(1, 1, "a;b\n1;2\n", Some(';'));
+        assert_eq!(semi.rows[0], vec!["a", "b"]);
     }
 }

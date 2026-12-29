@@ -36,6 +36,7 @@ pub enum FifScope {
     #[default]
     Folder,
     OpenTabs,
+    CurrentTab,
 }
 
 #[derive(Clone, Copy)]
@@ -136,6 +137,10 @@ impl App {
         self.open_fif_with(FifScope::OpenTabs);
     }
 
+    pub fn open_fif_current(&mut self) {
+        self.open_fif_with(FifScope::CurrentTab);
+    }
+
     fn open_fif_with(&mut self, scope: FifScope) {
         self.fif.scope = scope;
         if self.fif.folder.is_none() {
@@ -173,8 +178,8 @@ impl App {
         if self.fif.query.text.is_empty() || self.fif.running {
             return;
         }
-        if self.fif.scope == FifScope::OpenTabs {
-            self.run_fif_open_tabs();
+        if matches!(self.fif.scope, FifScope::OpenTabs | FifScope::CurrentTab) {
+            self.run_fif_tabs(self.fif.scope == FifScope::CurrentTab);
             return;
         }
         let Some(root) = self.fif.folder.clone() else {
@@ -216,8 +221,8 @@ impl App {
         self.invalidate();
     }
 
-    /// 開いている全タブを対象に検索する
-    fn run_fif_open_tabs(&mut self) {
+    /// 開いている全タブまたは現在のタブを対象に検索する
+    fn run_fif_tabs(&mut self, current_only: bool) {
         let re = match crate::search::build(
             &self.fif.query.text,
             self.fif.case,
@@ -233,7 +238,13 @@ impl App {
         };
         let mut groups = Vec::new();
         let mut total_hits = 0usize;
-        for d in &self.docs {
+        let indices: Vec<usize> = if current_only {
+            vec![self.active]
+        } else {
+            (0..self.docs.len()).collect()
+        };
+        for idx in indices {
+            let d = &self.docs[idx];
             let mut hits = Vec::new();
             for line_idx in 0..d.line_count() {
                 if total_hits >= MAX_HITS {
@@ -282,12 +293,16 @@ impl App {
                     .chain((0..g.hits.len()).map(move |hi| FRow::Hit(gi, hi)))
             })
             .collect();
-        self.fif.status = format!(
-            "{} 件 / {} タブ (開いている {} タブを検索)",
-            total_hits,
-            groups.len(),
-            self.docs.len()
-        );
+        self.fif.status = if current_only {
+            format!("{total_hits} 件 (現在のタブ)")
+        } else {
+            format!(
+                "{} 件 / {} タブ (開いている {} タブを検索)",
+                total_hits,
+                groups.len(),
+                self.docs.len()
+            )
+        };
         self.fif.groups = groups;
         self.fif.scroll = 0;
         self.invalidate();
@@ -313,20 +328,30 @@ impl App {
         };
         let repl = self.fif.replace.text.clone();
         let literal = !self.fif.regex;
-        if self.fif.scope == FifScope::OpenTabs {
+        if matches!(self.fif.scope, FifScope::OpenTabs | FifScope::CurrentTab) {
+            let current_only = self.fif.scope == FifScope::CurrentTab;
+            let scope_desc = if current_only {
+                "現在のタブ".to_string()
+            } else {
+                format!("開いている全タブ({} 件)", self.docs.len())
+            };
             if !dialogs::confirm(
                 self.hwnd,
                 &format!(
-                    "開いている全タブ({} 件)で「{}」を「{}」へ一括置換しますか？\n(各タブで Ctrl+Z により元に戻せます)",
-                    self.docs.len(),
-                    self.fif.query.text,
-                    repl
+                    "{scope_desc}で「{}」を「{}」へ一括置換しますか？\n(Ctrl+Z で元に戻せます)",
+                    self.fif.query.text, repl
                 ),
             ) {
                 return;
             }
             let (mut total, mut tabs) = (0usize, 0usize);
-            for d in &mut self.docs {
+            let indices: Vec<usize> = if current_only {
+                vec![self.active]
+            } else {
+                (0..self.docs.len()).collect()
+            };
+            for idx in indices {
+                let d = &mut self.docs[idx];
                 if d.tail.is_some() {
                     continue;
                 }
@@ -338,8 +363,7 @@ impl App {
                     tabs += 1;
                 }
             }
-            self.fif.status = format!("{total} 件を置換しました ({tabs} タブ)");
-            self.run_fif_open_tabs();
+            self.run_fif_tabs(current_only);
             self.fif.status = format!("{total} 件を置換しました ({tabs} タブ)");
             self.reveal();
             return;
@@ -491,10 +515,10 @@ impl App {
         let r2 = (y0 + 38.0 * sc, y0 + 64.0 * sc);
         let mut v = vec![(C(12.0 * sc, r1.0, 290.0 * sc, r1.1), Hot::Query)];
         let mut x = 298.0 * sc;
-        let scope_label = if self.fif.scope == FifScope::OpenTabs {
-            "対象: 全タブ"
-        } else {
-            "対象: フォルダ"
+        let scope_label = match self.fif.scope {
+            FifScope::Folder => "対象: フォルダ",
+            FifScope::OpenTabs => "対象: 全タブ",
+            FifScope::CurrentTab => "対象: 現在タブ",
         };
         for (h, label) in [
             (Hot::Case, "Aa"),
@@ -595,7 +619,8 @@ impl App {
             Some(Hot::Scope) => {
                 self.fif.scope = match self.fif.scope {
                     FifScope::Folder => FifScope::OpenTabs,
-                    FifScope::OpenTabs => FifScope::Folder,
+                    FifScope::OpenTabs => FifScope::CurrentTab,
+                    FifScope::CurrentTab => FifScope::Folder,
                 };
             }
             Some(Hot::Go) => self.run_fif(),
@@ -740,10 +765,10 @@ impl App {
                             Hot::Query => (
                                 &self.fif.query,
                                 self.find.focus == Focus::FifQuery,
-                                if self.fif.scope == FifScope::OpenTabs {
-                                    "開いている全タブを検索"
-                                } else {
-                                    "フォルダ内を検索する文字列"
+                                match self.fif.scope {
+                                    FifScope::OpenTabs => "開いている全タブを検索",
+                                    FifScope::CurrentTab => "現在のタブ内を一覧検索",
+                                    FifScope::Folder => "フォルダ内を検索する文字列",
                                 },
                             ),
                             Hot::Replace => (
@@ -856,13 +881,11 @@ impl App {
                             Hot::Case => "Aa",
                             Hot::Word => "単語",
                             Hot::Regex => ".*",
-                            Hot::Scope => {
-                                if self.fif.scope == FifScope::OpenTabs {
-                                    "対象: 全タブ"
-                                } else {
-                                    "対象: フォルダ"
-                                }
-                            }
+                            Hot::Scope => match self.fif.scope {
+                                FifScope::Folder => "対象: フォルダ",
+                                FifScope::OpenTabs => "対象: 全タブ",
+                                FifScope::CurrentTab => "対象: 現在タブ",
+                            },
                             Hot::Go => "検索",
                             Hot::Stop => "中止",
                             Hot::ReplaceAll => "一括置換",

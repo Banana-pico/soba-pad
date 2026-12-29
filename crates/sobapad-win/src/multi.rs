@@ -78,6 +78,7 @@ impl Doc {
             if s == e && t.is_empty() {
                 continue;
             }
+            let start_line = self.rope.char_to_line((*s).min(self.rope.len_chars()));
             let removed = self.rope.slice(*s..*e).to_string();
             if let Some(sy) = self.syntax.as_mut() {
                 sy.record_edit(&self.rope, *s, *e - *s, t);
@@ -89,6 +90,7 @@ impl Doc {
                 self.rope.insert(*s, t);
             }
             self.fold_edit(*s, *e - *s, t.chars().count());
+            self.bookmark_edit(start_line, &removed, t);
             edits.push(Edit {
                 pos: *s,
                 removed,

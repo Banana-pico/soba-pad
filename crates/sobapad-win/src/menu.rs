@@ -103,6 +103,7 @@ pub enum Cmd {
     SelectNext,
     FindInFiles,
     FindInTabs,
+    FindInCurrent,
     History,
     /// 設定画面の選択肢(項目の番号, 選択肢の番号)
     SetOpt(u8, u16),
@@ -1121,6 +1122,7 @@ impl App {
             }
             Cmd::FindInFiles => self.open_fif(),
             Cmd::FindInTabs => self.open_fif_tabs(),
+            Cmd::FindInCurrent => self.open_fif_current(),
             Cmd::Noop => {}
             Cmd::ToggleTop => self.set_look(Some(!self.settings.always_on_top), None),
             Cmd::SetOpacity(p) => self.set_look(None, Some(p)),

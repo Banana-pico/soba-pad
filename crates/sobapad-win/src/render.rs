@@ -714,6 +714,11 @@ impl App {
                     );
                 }
             }
+            let bracket_pair = crate::pair::matching_bracket(&d.rope, d.caret);
+            let b_guide = br(rgb(p.border, 0.45));
+            let b_brk_bg = br(rgb(p.accent, 0.16));
+            let b_brk_bd = br(rgb(p.accent, 0.55));
+            let indent_w = d.tab_size.clamp(1, 16) as usize;
             for r in &rows {
                 let y = r.y;
                 if r.line == cl && sa == sb && d.extra.is_empty() {
@@ -807,6 +812,53 @@ impl App {
                 }
                 let start = d.rope.line_to_char(r.line);
                 let (row_a, row_b) = (start + r.range.0, start + r.range.1);
+                // インデントガイド(論理行の先頭空白に tab_size ごとの薄い縦線)
+                if r.idx == 0 && indent_w >= 2 {
+                    let mut cols = 0usize;
+                    for c in d.rope.line(r.line).chars() {
+                        if c == ' ' {
+                            cols += 1;
+                        } else if c == '\t' {
+                            cols += indent_w - (cols % indent_w);
+                        } else {
+                            break;
+                        }
+                    }
+                    let mut step = indent_w;
+                    while step <= cols {
+                        let gx = tx + (step as f32 - d.left as f32) * g.cw;
+                        if gx >= tx && gx < ed_right {
+                            rt.FillRectangle(
+                                &D2D_RECT_F {
+                                    left: gx,
+                                    top: y,
+                                    right: gx + 1.0,
+                                    bottom: y + g.lh,
+                                },
+                                &b_guide,
+                            );
+                        }
+                        step += indent_w;
+                    }
+                }
+                // 対応する括弧のハイライト
+                if let Some((pa, pb)) = bracket_pair {
+                    for pos in [pa, pb] {
+                        if pos >= row_a && pos < row_b {
+                            let c0 = pos - start;
+                            let x0 = tx + self.x_in_row(r.line, r.idx, c0, false);
+                            let x1 = tx + self.x_in_row(r.line, r.idx, c0 + 1, false);
+                            let rect = D2D_RECT_F {
+                                left: x0,
+                                top: y + 1.0,
+                                right: x1.max(x0 + g.cw),
+                                bottom: y + g.lh - 1.0,
+                            };
+                            rt.FillRectangle(&rect, &b_brk_bg);
+                            rt.DrawRectangle(&rect, &b_brk_bd, 1.0, None);
+                        }
+                    }
+                }
                 for (sel_i, _) in &sels {
                     let (sa, sb) = sel_i.range();
                     if sb > row_a && (sa < row_b || (r.last && sa <= row_b)) {

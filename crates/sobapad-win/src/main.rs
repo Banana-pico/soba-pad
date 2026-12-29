@@ -275,7 +275,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     a.status_click(x as f32);
                     return;
                 }
-                if a.fold_click(x as f32, y as f32) {
+                if a.fold_click(x as f32, y as f32) || a.csv_click(x as f32, y as f32) {
                     return;
                 }
                 a.find.focus = crate::find::Focus::Editor;
